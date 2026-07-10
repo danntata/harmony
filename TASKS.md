@@ -1,0 +1,194 @@
+# Harmony Capital — Build Task List
+
+This file is the single source of truth for building the app to completion. It is written to be executed by Claude, phase by phase, session by session.
+
+## How to work this file (read every session)
+
+1. Find the first unchecked task in the lowest incomplete phase. Phases are ordered by dependency — do not skip ahead unless a task is explicitly marked `[parallel-ok]`.
+2. Before coding, re-read the phase's **Context** block and the referenced docs/files.
+3. A task is done only when its **DoD** (definition of done) passes. Run the check yourself.
+4. After each task: check the box here, run the full test suite (`make test` or per-package), and commit with message `phase-N: <task summary>`.
+5. Never break the walking skeleton: `docker compose up --build` + stub analysis stream must work at the end of every session. If it doesn't, fixing it is the next task regardless of what this file says.
+6. If a task turns out to need splitting, split it in this file first, then execute.
+7. Conventions: engine imports of TradingAgents live ONLY in `packages/engine`; worker persists events before publishing; API replays from Postgres on `Last-Event-ID`; all theme values come from tenant config tokens, never hardcoded; server-side authorization on every endpoint.
+
+Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` allowed at a time).
+
+---
+
+## Phase 0 — Walking skeleton ✅ COMPLETE
+
+- [x] Monorepo scaffold (engine, core, api, worker, web, infra, CI)
+- [x] Compose stack: postgres(pgvector), redis, api, worker, web
+- [x] Stub engine streaming full event taxonomy over SSE with Postgres replay
+- [x] Command Center page rendering live stream in frost-glass tokens
+- [x] Initial git commit (split from commit+push per rule 6)
+- [ ] Push to remote (blocked on: user providing remote URL)
+
+---
+
+## Phase 1 — Real engine bridge
+
+**Context:** `StubRunner` proves the pipeline; `real.py` currently calls `propagate()` and emits coarse per-team events. Goal: node-level fidelity from the real framework. Needs an LLM key + `ALPHA_VANTAGE_API_KEY` in `.env` to verify — ask the user for keys before starting.
+
+- [~] Bridge LangGraph `astream_events` → our event taxonomy in `packages/engine/real.py`: map each graph node (4 analysts, bull/bear debate rounds, trader, risk, portfolio_manager) to `agent.started` / `agent.delta` / `agent.completed` events with reasoning deltas. **DoD:** a real NVDA run in the Command Center shows per-agent streaming indistinguishable in shape from stub mode. *(code + keyless contract tests done; real-run verification blocked on API keys)*
+- [ ] Parse structured outputs (Research Manager, Trader, Portfolio Manager) into the typed `PMDecision`/`TradeProposal` models; five-tier rating preserved. **DoD:** `decision.final` payload validates against Pydantic models on a real run.
+- [ ] Enable and wire checkpoint resume: `checkpoint_enabled` in engine config; on worker crash/restart mid-run, the job resumes from last node and the SSE stream continues (emit `analysis.resumed`). **DoD:** kill the worker mid-analysis, restart, run completes without restarting from node 1.
+- [ ] Real token/cost accounting: capture per-agent token usage from provider callbacks into `analysis_costs` table (agent, model, prompt_tokens, completion_tokens, usd). **DoD:** `analysis.completed` event carries real cost; row totals match provider usage.
+- [ ] Decision-log ingestion: after each run, parse the framework's memory log entry (decision, later realized return + reflection) into a `decisions` table keyed by ticker/date. **DoD:** two sequential runs on the same ticker produce a decision row and, on the second, a reflection row.
+- [ ] Provider abstraction pass-through: expose `llm_provider`, `deep_think_llm`, `quick_think_llm`, `max_debate_rounds` as per-request config (validated allowlist), default from env. **DoD:** two runs with different providers both succeed (or cleanly error with `analysis.failed` + reason).
+- [ ] Failure taxonomy: rate-limit, provider-down, data-provider-missing → typed `analysis.failed` events with user-safe messages; retry policy in arq (max 2, exponential). **DoD:** revoke the Alpha Vantage key, run analysis, UI shows a clean failure card, job does not retry forever.
+
+---
+
+## Phase 2 — Auth, tenants, and runtime theming
+
+**Context:** everything is anonymous and single-brand. This phase creates the identity + tenancy backbone the rest gates on.
+
+- [ ] Clerk integration in web (sign-in/up, MFA on) and JWT verification middleware in FastAPI. **DoD:** unauthenticated `POST /v1/analyses` → 401; signed-in user succeeds.
+- [ ] Tenant schema: `tenants`, `memberships` (user_id, tenant_id, role: viewer|member|admin|super_admin), `tenant_settings` (brand name, logo URLs, theme tokens JSON, fonts, domain). Alembic migration.
+- [ ] Tenant scoping on all queries (tenant_id column + repository-layer enforcement; add Postgres RLS policies). **DoD:** integration test proves tenant A cannot read tenant B's analyses via any endpoint.
+- [ ] Runtime theming: web fetches tenant theme at request time (RSC), injects CSS variables; remove the `NEXT_PUBLIC_BRAND_NAME` build-arg hack. **DoD:** change brand name + primary color in DB, hard refresh, no rebuild, UI reflects it.
+- [ ] Per-user rate limits (Redis) on analysis creation; per-tenant concurrent-analysis cap. **DoD:** exceeding the cap returns 429 with retry-after.
+- [ ] Seed script: demo tenant + admin user for local dev.
+
+---
+
+## Phase 3 — Research Terminal + watchlist (first real product surface)
+
+**Context:** turn structured agent outputs into the institutional memo experience. MVP module #1.
+
+- [ ] `reports` model: persist the full structured output of each completed analysis (per-section: fundamentals, technical, news, sentiment, debate summary, risk, decision).
+- [ ] Ticker page `/research/[ticker]`: latest report rendered as an investment memo (exec summary → sections → decision box with rating, confidence, horizon, risks); history list of prior analyses. Frost-glass, serif display type, tabular figures.
+- [ ] Price chart on ticker page via TradingView Lightweight Charts (daily candles from the data provider, cached in Redis 15min). **DoD:** chart renders offline from cache when provider key is absent (stub candles in stub mode).
+- [ ] PDF export of a report (server-rendered; brand header from tenant config). **DoD:** downloaded PDF matches memo content, carries the research-not-advice disclaimer.
+- [ ] Watchlist: `watchlists`/`watchlist_items` tables, add/remove from ticker page and a `/watchlist` view showing latest rating + last analysis time per ticker, "Run analysis" button.
+- [ ] Disclaimer component rendered on every research surface (required by upstream framing).
+
+---
+
+## Phase 4 — Command Center v2
+
+**Context:** the centerpiece. Phase 0 shipped the plumbing view; make it the "watch your hedge fund work" experience.
+
+- [ ] Agent pipeline visualization: five stages as nodes (Analysts → Debate → Trader → Risk → PM), live state (pending/active/done), animated with Framer Motion, reduced-motion respected.
+- [ ] Debate view: bull vs bear transcript, round-by-round, side-by-side columns with stance color coding.
+- [ ] Decision panel: five-tier rating dial, confidence, proposal details, risk team verdict.
+- [ ] Run history + re-run with different depth (`max_debate_rounds`) from the UI.
+- [ ] Live cost ticker during a run (from Phase 1 cost events).
+- [ ] Mobile layout pass for the Command Center (single-column timeline).
+
+---
+
+## Phase 5 — Notifications (MVP channel set)
+
+**Context:** roadmap puts push + email for completed analyses in MVP. Build the dispatcher slim and custom first (Redis-backed); adopt Novu later only if channel count grows.
+
+- [ ] Notification core: `notifications` table (type, payload, read_at), `notification_preferences` (per type × channel), dispatcher service in worker consuming internal events.
+- [ ] In-app center: bell + unread badge + feed drawer; mark-read; realtime via existing SSE hub (user-scoped channel).
+- [ ] PWA + Web Push: Serwist service worker, install prompt, VAPID keys in env, `push_subscriptions` table, subscribe/unsubscribe UI in settings. **DoD:** analysis completes with the tab closed → OS notification arrives, click deep-links to the report.
+- [ ] Email via Resend + React Email: branded "analysis complete" and "signal alert" templates using tenant config; SMTP fallback env for self-hosting. One-tap unsubscribe link per type.
+- [ ] Preferences UI: per-type, per-channel toggles; quiet hours with timezone; server-side frequency cap.
+- [ ] Notification types wired: analysis.completed, analysis.failed, watchlist signal (stub trigger until Phase 8 signals exist).
+
+---
+
+## Phase 6 — Executive Dashboard + Portfolio Intelligence (manual)
+
+- [ ] Portfolio schema: `portfolios`, `holdings` (ticker, qty, cost basis, opened_at), manual CRUD UI + CSV import with column mapping and validation preview.
+- [ ] Valuation job: nightly + on-demand pricing of holdings (cached quotes), snapshots into `portfolio_snapshots` for performance curves.
+- [ ] Executive Dashboard `/`: portfolio value, daily P&L, monthly performance sparkline, allocation donut, concentration warnings, watchlist strip with latest AI ratings, "active analyses" panel.
+- [ ] Risk metrics: exposure by sector, top-position concentration %, simple diversification score; Sharpe from snapshot series once ≥30 days of data (show "collecting data" state before).
+- [ ] AI-vs-holdings view: latest decision rating for each held ticker, flag divergences ("You hold X, PM rating is 2/5").
+
+---
+
+## Phase 7 — Analytics & observability
+
+**Context:** [parallel-ok] with Phase 6 — different files, no schema collisions.
+
+- [ ] Sentry: web + api + worker, release tagging in CI, PII scrubbing (mask tickers optional, mask emails mandatory).
+- [ ] Langfuse (self-host container in compose `observability` profile): trace every real engine run — per-agent spans, tokens, cost, tenant tag. **DoD:** one real run visible as a full trace tree.
+- [ ] PostHog: init in web with autocapture off for inputs; typed events — `analysis_requested`, `analysis_completed_viewed`, `report_exported`, `watchlist_added`, `notification_clicked`, `signal_acted_on` (reserved). Session replay with financial-value masking.
+- [ ] OpenTelemetry traces api→redis→worker with analysis_id correlation; structured JSON logs everywhere.
+- [ ] Operator metrics endpoint + minimal internal dashboard: analyses/day, success rate, avg cost, p95 duration, per-tenant spend.
+- [ ] Per-tenant LLM spend caps: monthly USD cap in tenant_settings, enforced pre-enqueue; `spend.cap_reached` notification.
+
+---
+
+## Phase 8 — Trade Ideas Center + signals
+
+- [ ] Signal model: derive buy/sell/watch signals from completed decisions (rating thresholds + confidence), with entry zone, stop-loss, take-profit, position-size suggestion from the Trader/Risk structured outputs; `signals` table with lifecycle (active → triggered/expired).
+- [ ] `/ideas` page: active signals ranked by conviction, each card showing reasoning, evidence links to the source report, risk factors, time horizon, and the mandatory disclaimer.
+- [ ] Price-alert engine: worker cron checks watchlist/signal levels against quotes (entry zone reached, stop proximity); emits notification events (Phase 5 channels light up for real).
+- [ ] Outcome tracking: when a signal expires or triggers, record realized move vs signal for Phase 10 accuracy stats.
+
+---
+
+## Phase 9 — Billing, tiers, and admin panel
+
+- [ ] Stripe: products for Free/Pro/Professional/Institutional, checkout + customer portal, webhook handler (subscription state → `tenant_subscriptions`).
+- [ ] Feature gate service (server-side, single source of truth): analyses/month quota, debate depth cap, PDF export, push channels, Strategy Lab access, seat count. Gates enforced in API, mirrored as UI locks with upgrade CTA.
+- [ ] Admin panel `/admin` (super_admin): user + membership management, tenant branding editor (live theme preview), LLM provider/model config per tenant with cost-tier presets, data-provider keys (encrypted at rest), notification template editor, usage + spend views (from Phase 7 data).
+- [ ] Audit log of all admin actions (`audit_log` table, immutable insert-only).
+- [ ] Pricing page (public, tenant-branded) with tier comparison; PostHog A/B flag scaffold on copy.
+
+---
+
+## Phase 10 — Agent Performance Analytics + Market Intelligence Hub
+
+- [ ] Performance module `/performance`: from `decisions` + realized returns (Phase 1 ingestion + Phase 8 outcomes) — per-agent-stage accuracy trend, decision outcome distribution, realized alpha vs SPY per decision, signal effectiveness table, reflection excerpts ("what the fund learned").
+- [ ] Backfill job: for aged decisions without outcomes, fetch realized returns and compute alpha.
+- [ ] Market Intelligence Hub `/markets`: index overview, sector rotation heatmap, fear/greed composite (documented methodology), economic calendar (provider TBD — pick free-tier-friendly source), trending tickers by analysis volume across the platform (anonymized).
+- [ ] Daily AI market brief: scheduled digest generated from the day's completed analyses + market data, delivered via Phase 5 digest channel (tier-gated Pro+).
+
+---
+
+## Phase 11 — Strategy Lab
+
+- [ ] Backtest engine wrapper: run the engine's decision logic over a historical date range for a ticker set (respecting the framework's backtesting date fidelity), sandboxed as long-running arq jobs with progress SSE (reuse hub).
+- [ ] Strategy config model: saved strategies (tickers, cadence, depth, provider, sizing rules), versioned.
+- [ ] Results UI: equity curve vs SPY, drawdown, win rate, per-decision drill-in to the memo that drove it; compare two strategies side by side.
+- [ ] Guardrails: Institutional tier only, hard cost ceiling per backtest with pre-run estimate + confirm.
+
+---
+
+## Phase 12 — Hardening & compliance
+
+- [ ] Security pass: dependency audit in CI (pip-audit, npm audit, fail on high), secret scanning, CSP + security headers on web, API fuzz of auth/tenant boundaries.
+- [ ] GDPR: user data export endpoint (JSON bundle), account deletion flow (cascade or anonymize decisions), data-retention config per tenant.
+- [ ] Broker-adjacent guardrails: confirm zero order-execution code paths; disclaimers audited on every recommendation surface; add `/legal` page templated per tenant.
+- [ ] Load test: 50 concurrent stub analyses + 500 SSE subscribers on a laptop-class box; fix backpressure issues (event batching, replay pagination).
+- [ ] Chaos check: kill each service under load, verify graceful degradation + recovery (worker resume from Phase 1, SSE reconnect replay).
+
+---
+
+## Phase 13 — Production deployment
+
+- [ ] Production compose profile: resource limits, healthchecks, restart policies, log rotation; Caddy/Traefik reverse proxy with per-tenant custom domains + auto-TLS.
+- [ ] Coolify/Dokploy single-VPS deployment guide, tested on a fresh VM end-to-end.
+- [ ] Cloud path: Vercel (web) + Fly/Railway (api+worker) + Neon + Upstash — env matrix documented, deploy scripts.
+- [ ] CI/CD: on main — test, build images, push to registry, deploy staging, smoke test (health + stub analysis), manual gate to prod.
+- [ ] Backups: nightly Postgres dump + restore drill documented and rehearsed once.
+- [ ] Ops runbook: common failures, key rotation, spend-cap incidents, scaling workers.
+
+---
+
+## Phase 14 — Launch polish
+
+- [ ] Public landing page (tenant-branded, configurable copy blocks), onboarding flow (first analysis in <2 minutes: pick ticker → watch Command Center → get push notification).
+- [ ] Empty states, loading skeletons, and error states audited across all modules.
+- [ ] Accessibility pass: keyboard nav, contrast on frost-glass surfaces, aria on live regions (SSE updates).
+- [ ] Docs: user guide, self-hosting guide, white-label guide (how a client rebrands in 30 minutes).
+- [ ] Final E2E suite (Playwright): signup → analysis → report → watchlist → notification → billing upgrade, run in CI against the compose stack.
+
+---
+
+## Standing backlog (schedule when prerequisites land)
+
+- Broker connections via SnapTrade/Plaid (after Phase 6; compliance review first)
+- Novu adoption if channels exceed push+email+in-app
+- pgvector similarity search over past research ("find similar setups")
+- Telegram/Discord webhook channel
+- Ollama local-model profile documented for self-hosters
+- Multi-language UI (framework already supports multi-language outputs)

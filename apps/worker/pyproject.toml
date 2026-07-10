@@ -1,0 +1,18 @@
+[project]
+name = "harmony-worker"
+version = "0.1.0"
+description = "arq worker: runs analyses via harmony-engine, persists + publishes events"
+requires-python = ">=3.12"
+# harmony-core and harmony-engine are sibling workspace packages installed
+# explicitly by infra/docker/worker.Dockerfile.
+dependencies = [
+    "arq>=0.26",
+    "redis>=5.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/harmony_worker"]

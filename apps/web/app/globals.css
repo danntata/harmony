@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+/* Default-tenant theme tokens. Per-tenant values will be injected by the
+   root layout from tenant_branding.theme_tokens (docs/04 §4.4). */
+:root {
+  --ground: #f7f6f1;
+  --glass: rgba(255, 255, 255, 0.6);
+  --border: rgba(22, 40, 63, 0.12);
+  --ink: #16283f;
+  --ink-2: #4a5e74;
+  --ink-3: #8494a6;
+  --steel: #4a6b8a;
+  --gold: #b08a3e;
+  --gain: #2e7d5b;
+  --loss: #a63d40;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #0b131f;
+    --glass: rgba(23, 34, 50, 0.62);
+    --border: rgba(199, 214, 230, 0.14);
+    --ink: #e8e6df;
+    --ink-2: #a9b6c5;
+    --ink-3: #6c7c8f;
+    --steel: #7fa3c4;
+    --gold: #c9a45c;
+    --gain: #5cad8a;
+    --loss: #c9797b;
+  }
+}
+
+body {
+  background: var(--ground);
+  color: var(--ink);
+}
+
+.glass {
+  background: var(--glass);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}

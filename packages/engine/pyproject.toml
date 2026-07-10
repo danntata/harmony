@@ -1,0 +1,25 @@
+[project]
+name = "harmony-engine"
+version = "0.1.0"
+description = "The only package that touches the TradingAgents framework (docs/08)"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.7",
+]
+
+[project.optional-dependencies]
+# Real engine. Pin to a tag once we've run the contract tests against it (docs/08 §8.6).
+real = [
+    "tradingagents @ git+https://github.com/TauricResearch/TradingAgents.git",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+# The `real` extra pins tradingagents to its git repo (no PyPI release cadence).
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/harmony_engine"]

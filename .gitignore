@@ -1,0 +1,25 @@
+# deps
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.uv-cache/
+
+# builds
+.next/
+.turbo/
+dist/
+*.egg-info/
+
+# env & secrets
+.env
+.env.local
+.env.*.local
+
+# engine state (checkpoints, decision log) — lives in Docker volumes
+.tradingagents/
+
+# misc
+.DS_Store
+coverage/
+.pytest_cache/
