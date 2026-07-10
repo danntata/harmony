@@ -27,7 +27,12 @@
       "Bash(curl -s -N --max-time 20 -H 'Last-Event-ID: 30' http://localhost:8000/v1/analyses/__CMDSUB_OUTPUT__/events)",
       "Bash(python3 -m json.tool)",
       "Bash(curl -s http://localhost:3000/)",
-      "Bash(curl -s -o /dev/null -w 'command-center page: HTTP %{http_code}\\\\n' http://localhost:3000/command-center/__TRACKED_VAR__)"
+      "Bash(curl -s -o /dev/null -w 'command-center page: HTTP %{http_code}\\\\n' http://localhost:3000/command-center/__TRACKED_VAR__)",
+      "Bash(.venv/bin/python -c \"import tradingagents; print\\('tradingagents installed:', tradingagents.__file__\\)\")",
+      "Bash(.venv/bin/python -m pytest packages/engine/tests/test_real_contract.py -q)",
+      "Bash(make skeleton-check *)",
+      "Bash(git add *)",
+      "Bash(git commit -q -m 'phase-1: astream_events bridge with node contract tests \\(real-run DoD pending keys\\) *)"
     ]
   }
 }

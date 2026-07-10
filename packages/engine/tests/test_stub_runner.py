@@ -21,7 +21,13 @@ def test_all_analysts_complete():
     events = _collect()
     completed = {e.data["agent"] for e in events if e.event == "agent.completed"}
     assert set(ANALYSTS) <= completed
-    assert {"trader", "risk_team", "portfolio_manager"} <= completed
+    assert {
+        "trader",
+        "risk_aggressive",
+        "risk_neutral",
+        "risk_conservative",
+        "portfolio_manager",
+    } <= completed
 
 
 def test_debate_runs_declared_rounds():

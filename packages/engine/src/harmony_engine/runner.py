@@ -143,9 +143,12 @@ class StubRunner:
         yield EngineEvent(event="trade.proposal", data={"trader": proposal.model_dump()})
         yield EngineEvent(event="agent.completed", data={"agent": "trader", "summary": ""})
 
-        # ── Risk team
-        yield EngineEvent(event="agent.started", data={"agent": "risk_team", "team": "risk"})
-        await self._beat(1.5)
+        # ── Risk team (three perspectives, mirroring the real graph's
+        # Aggressive / Neutral / Conservative analysts)
+        for risk_agent in ("risk_aggressive", "risk_neutral", "risk_conservative"):
+            yield EngineEvent(event="agent.started", data={"agent": risk_agent, "team": "risk"})
+            await self._beat(0.5)
+            yield EngineEvent(event="agent.completed", data={"agent": risk_agent, "summary": ""})
         yield EngineEvent(
             event="risk.assessment",
             data={
@@ -155,7 +158,6 @@ class StubRunner:
                 "verdict": "approve with reduced size" if rng.random() > 0.5 else "approve",
             },
         )
-        yield EngineEvent(event="agent.completed", data={"agent": "risk_team", "summary": ""})
 
         # ── Portfolio Manager
         yield EngineEvent(event="agent.started", data={"agent": "portfolio_manager", "team": "pm"})

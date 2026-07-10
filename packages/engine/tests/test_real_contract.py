@@ -1,0 +1,57 @@
+"""Contract tests against the pinned tradingagents version (docs/08 §8.6).
+
+NODE_AGENTS is our only coupling to upstream graph topology; these tests make
+an upstream node rename a loud CI failure instead of a silent dead UI lane.
+Skipped when the real extra isn't installed (default CI matrix runs them via
+the `real` job once keys/caching make that cheap; locally: pip install
+"./packages/engine[real]").
+"""
+
+import pytest
+
+pytest.importorskip("tradingagents")
+
+from harmony_engine.real import INTERNAL_NODE_PREFIXES, NODE_AGENTS
+
+
+@pytest.fixture(scope="module")
+def compiled_graph():
+    import os
+
+    # Constructor builds LLM clients but never calls them — dummy keys suffice.
+    # Assign unconditionally when falsy: the repo .env ships empty key lines
+    # and dotenv loads those as empty strings, which setdefault won't replace.
+    for key in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ALPHA_VANTAGE_API_KEY"):
+        os.environ[key] = os.environ.get(key) or "dummy"
+
+    from tradingagents.default_config import DEFAULT_CONFIG
+    from tradingagents.graph.trading_graph import TradingAgentsGraph
+
+    cfg = DEFAULT_CONFIG.copy()
+    cfg["llm_provider"] = "openai"
+    return TradingAgentsGraph(config=cfg)
+
+
+def test_every_graph_node_is_mapped_or_internal(compiled_graph):
+    unmapped = [
+        node
+        for node in compiled_graph.graph.nodes
+        if not node.startswith(INTERNAL_NODE_PREFIXES) and node not in NODE_AGENTS
+    ]
+    assert not unmapped, f"upstream added/renamed nodes we don't map: {unmapped}"
+
+
+def test_no_stale_mappings(compiled_graph):
+    stale = [node for node in NODE_AGENTS if node not in compiled_graph.graph.nodes]
+    assert not stale, f"NODE_AGENTS references nodes gone upstream: {stale}"
+
+
+def test_propagate_private_api_still_exists(compiled_graph):
+    """RealRunner replicates propagate()'s pre/post steps; fail fast if they move."""
+    for attr in ("_resolve_pending_entries", "memory_log", "propagator", "_log_state",
+                 "resolve_instrument_context"):
+        assert hasattr(compiled_graph, attr), f"upstream removed {attr}"
+    assert hasattr(compiled_graph.memory_log, "get_past_context")
+    assert hasattr(compiled_graph.memory_log, "store_decision")
+    assert hasattr(compiled_graph.propagator, "create_initial_state")
+    assert hasattr(compiled_graph.propagator, "get_graph_args")

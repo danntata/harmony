@@ -1,33 +1,73 @@
-"""Real TradingAgents runner.
+"""Real TradingAgents runner: LangGraph astream_events → our event taxonomy.
 
-Scaffold status: runs a full analysis via propagate() and emits coarse
-events (start, per-report completions, final decision). The node-by-node
-LangGraph stream bridge (NODE_EVENT_MAP, docs/08 §8.1) replaces the
-propagate() call in the next iteration.
+Mirrors the framework's propagate() faithfully (pending-reflection resolution
+before the run, state log + memory-log append after) but executes the graph
+with astream_events so every node entry/exit and token delta becomes a typed
+event (docs/03 §3.4, docs/08 §8.1).
 
-Requires: pip install "harmony-engine[real]" (ENGINE_REAL=1 in the worker
-image build) plus ALPHA_VANTAGE_API_KEY and the configured LLM provider key.
+NODE_AGENTS below is the ONLY coupling to upstream graph topology. The
+contract test (tests/test_real_contract.py) instantiates the real graph and
+fails on any unmapped node, so upstream renames are caught at bump time.
+
+Checkpoint resume and typed structured-output parsing are the next Phase 1
+tasks (TASKS.md); until then decision.final carries the raw decision text.
+
+Requires: pip install "harmony-engine[real]" (ENGINE_REAL=1 worker build arg)
+plus ALPHA_VANTAGE_API_KEY and the configured LLM provider key.
 """
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator
 
 from .events import EngineEvent
 
-REPORT_FIELDS = {
-    "market_report": "technical",
-    "sentiment_report": "sentiment",
-    "news_report": "news",
-    "fundamentals_report": "fundamentals",
+log = logging.getLogger("harmony.engine.real")
+
+# Node-name → (agent id, team) — agent ids match the stub and the web pipeline.
+NODE_AGENTS: dict[str, tuple[str, str]] = {
+    "Market Analyst": ("technical", "analyst"),
+    "Sentiment Analyst": ("sentiment", "analyst"),
+    "News Analyst": ("news", "analyst"),
+    "Fundamentals Analyst": ("fundamentals", "analyst"),
+    "Bull Researcher": ("bull", "researcher"),
+    "Bear Researcher": ("bear", "researcher"),
+    "Research Manager": ("research_manager", "researcher"),
+    "Trader": ("trader", "trader"),
+    "Aggressive Analyst": ("risk_aggressive", "risk"),
+    "Neutral Analyst": ("risk_neutral", "risk"),
+    "Conservative Analyst": ("risk_conservative", "risk"),
+    "Portfolio Manager": ("portfolio_manager", "pm"),
 }
+
+# Plumbing nodes that never surface in the UI.
+INTERNAL_NODE_PREFIXES = ("__", "Msg Clear", "tools_")
+
+# Flush reasoning buffers at this size: keeps analysis_events row count sane
+# (~200 chars/event) while the UI still reads as live streaming.
+FLUSH_AT = 200
+DELTA_CAP = 500
+
+
+def _chunk_text(chunk) -> str:
+    """AIMessageChunk.content is a str (OpenAI) or content-block list (Anthropic)."""
+    content = getattr(chunk, "content", "")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") in (None, "text")
+        )
+    return ""
 
 
 class RealRunner:
     def __init__(self) -> None:
         try:
             from tradingagents.default_config import DEFAULT_CONFIG
-            from tradingagents.graph.trading_graph import TradingAgentsGraph
         except ImportError as exc:  # pragma: no cover
             raise RuntimeError(
                 "ENGINE_MODE=real but the tradingagents package is not installed. "
@@ -37,13 +77,22 @@ class RealRunner:
         config = DEFAULT_CONFIG.copy()
         config["llm_provider"] = os.environ.get("LLM_PROVIDER", "anthropic")
         config["deep_think_llm"] = os.environ.get("DEEP_THINK_LLM", "claude-fable-5")
-        config["quick_think_llm"] = os.environ.get("QUICK_THINK_LLM", "claude-haiku-4-5-20251001")
+        config["quick_think_llm"] = os.environ.get(
+            "QUICK_THINK_LLM", "claude-haiku-4-5-20251001"
+        )
         config["max_debate_rounds"] = int(os.environ.get("MAX_DEBATE_ROUNDS", "2"))
-        config["checkpoint_enabled"] = True
+        # Resume support lands with the checkpoint task (TASKS.md phase 1).
+        config["checkpoint_enabled"] = False
         self.config = config
-        self.graph = TradingAgentsGraph(config=config)
+
+    def _build_graph(self):
+        from tradingagents.graph.trading_graph import TradingAgentsGraph
+
+        return TradingAgentsGraph(config=self.config)
 
     async def run(self, ticker: str, trade_date: str) -> AsyncIterator[EngineEvent]:
+        ta = await asyncio.to_thread(self._build_graph)
+
         yield EngineEvent(
             event="analysis.started",
             data={
@@ -56,29 +105,125 @@ class RealRunner:
             },
         )
 
-        # propagate() is synchronous and long-running — keep the event loop free.
-        final_state, decision = await asyncio.to_thread(
-            self.graph.propagate, ticker, trade_date
+        # ── pre-run: same steps as propagate() ──────────────────────────
+        ta.ticker = ticker
+        # Resolves realized returns for past decisions and injects reflections
+        # into the PM prompt — the self-learning loop must survive our bypass.
+        await asyncio.to_thread(ta._resolve_pending_entries, ticker)
+        past_context = await asyncio.to_thread(ta.memory_log.get_past_context, ticker)
+        instrument_context = await asyncio.to_thread(
+            ta.resolve_instrument_context, ticker
         )
+        init_state = ta.propagator.create_initial_state(
+            ticker,
+            trade_date,
+            past_context=past_context,
+            instrument_context=instrument_context,
+        )
+        graph_config = ta.propagator.get_graph_args().get("config", {})
 
-        for field, agent in REPORT_FIELDS.items():
-            report = final_state.get(field)
-            if report:
+        # ── the run: node events + token deltas ─────────────────────────
+        buffers: dict[str, str] = {}
+        last_text: dict[str, str] = {}
+        debate_round = 0
+        final_state: dict | None = None
+
+        async for ev in ta.graph.astream_events(
+            init_state, config=graph_config, version="v2"
+        ):
+            kind = ev.get("event")
+            name = ev.get("name", "")
+            node = (ev.get("metadata") or {}).get("langgraph_node") or name
+
+            if kind == "on_chain_start" and name in NODE_AGENTS:
+                agent, team = NODE_AGENTS[name]
+                if name == "Bull Researcher":
+                    debate_round += 1
                 yield EngineEvent(
-                    event="agent.completed",
-                    data={"agent": agent, "summary": str(report)},
+                    event="agent.started", data={"agent": agent, "team": team}
                 )
-        if final_state.get("judge_decision"):
+
+            elif kind == "on_chat_model_stream" and node in NODE_AGENTS:
+                agent, _ = NODE_AGENTS[node]
+                buffers[agent] = buffers.get(agent, "") + _chunk_text(
+                    ev.get("data", {}).get("chunk")
+                )
+                if len(buffers[agent]) >= FLUSH_AT:
+                    delta = buffers.pop(agent)[:DELTA_CAP]
+                    last_text[agent] = delta
+                    yield EngineEvent(
+                        event="agent.reasoning", data={"agent": agent, "delta": delta}
+                    )
+
+            elif kind == "on_chain_end":
+                if name in NODE_AGENTS:
+                    agent, _ = NODE_AGENTS[name]
+                    if buffers.get(agent):
+                        delta = buffers.pop(agent)[:DELTA_CAP]
+                        last_text[agent] = delta
+                        yield EngineEvent(
+                            event="agent.reasoning",
+                            data={"agent": agent, "delta": delta},
+                        )
+                    yield EngineEvent(
+                        event="agent.completed",
+                        data={"agent": agent, "summary": last_text.get(agent, "")},
+                    )
+                    if name == "Bear Researcher":
+                        yield EngineEvent(
+                            event="debate.round",
+                            data={
+                                "round": debate_round,
+                                "of": self.config["max_debate_rounds"],
+                                "bull_summary": last_text.get("bull", ""),
+                                "bear_summary": last_text.get("bear", ""),
+                            },
+                        )
+                elif name == "LangGraph" and isinstance(ev.get("data", {}).get("output"), dict):
+                    final_state = ev["data"]["output"]
+
+        if final_state is None:
+            raise RuntimeError("graph stream ended without a final state")
+
+        # ── final domain events (typed parsing is the next Phase 1 task) ─
+        if final_state.get("investment_debate_state", {}).get("judge_decision"):
             yield EngineEvent(
                 event="debate.verdict",
-                data={"research_manager": {"raw": str(final_state["judge_decision"])}},
+                data={
+                    "research_manager": {
+                        "raw": str(final_state["investment_debate_state"]["judge_decision"])
+                    }
+                },
             )
         if final_state.get("investment_plan"):
             yield EngineEvent(
                 event="trade.proposal",
                 data={"trader": {"raw": str(final_state["investment_plan"])}},
             )
+        risk_state = final_state.get("risk_debate_state", {})
+        if risk_state.get("judge_decision"):
+            yield EngineEvent(
+                event="risk.assessment",
+                data={"verdict": str(risk_state["judge_decision"])[:DELTA_CAP]},
+            )
         yield EngineEvent(
             event="decision.final",
-            data={"raw": str(decision), "reflection_used": True},
+            data={
+                "raw": str(final_state.get("final_trade_decision", "")),
+                "reflection_used": bool(past_context),
+            },
         )
+
+        # ── post-run: same steps as propagate() so the framework's memory
+        # and reflection loop keep working despite the streaming bypass ──
+        try:
+            ta.curr_state = final_state
+            await asyncio.to_thread(ta._log_state, trade_date, final_state)
+            await asyncio.to_thread(
+                ta.memory_log.store_decision,
+                ticker=ticker,
+                trade_date=trade_date,
+                final_trade_decision=final_state["final_trade_decision"],
+            )
+        except Exception:  # noqa: BLE001 — memory failures must not kill a done run
+            log.exception("post-run memory/log steps failed for %s %s", ticker, trade_date)

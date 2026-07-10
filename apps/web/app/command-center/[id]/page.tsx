@@ -33,7 +33,9 @@ const PIPELINE: { agent: string; label: string; team: string }[] = [
   { agent: "bear", label: "Bear", team: "Research" },
   { agent: "research_manager", label: "Research Mgr", team: "Research" },
   { agent: "trader", label: "Trader", team: "Trader" },
-  { agent: "risk_team", label: "Risk Team", team: "Risk" },
+  { agent: "risk_aggressive", label: "Aggressive", team: "Risk" },
+  { agent: "risk_neutral", label: "Neutral", team: "Risk" },
+  { agent: "risk_conservative", label: "Conservative", team: "Risk" },
   { agent: "portfolio_manager", label: "Portfolio Mgr", team: "PM" },
 ];
 
