@@ -1,0 +1,217 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import Disclaimer from "../../components/Disclaimer";
+import { authFetch, getToken } from "../../lib/auth";
+
+type Idea = {
+  id: string;
+  analysis_id: string;
+  ticker: string;
+  direction: "buy" | "sell" | "watch";
+  rating: number;
+  confidence: number | null;
+  entry_low: number | null;
+  entry_high: number | null;
+  stop_loss: number | null;
+  take_profit: number | null;
+  position_size_pct: number | null;
+  price_at_signal: number | null;
+  reasoning: string;
+  risk_factors: string[];
+  horizon: string | null;
+  status: string;
+  outcome: string | null;
+  realized_move_pct: number | null;
+  close_price: number | null;
+  expires_at: string | null;
+  created_at: string;
+};
+
+const DIR_STYLE: Record<string, { label: string; color: string }> = {
+  buy: { label: "BUY", color: "var(--gain)" },
+  sell: { label: "SELL", color: "var(--loss)" },
+  watch: { label: "WATCH", color: "var(--steel)" },
+};
+
+function Rails({ idea }: { idea: Idea }) {
+  const points = [idea.stop_loss, idea.entry_low, idea.entry_high, idea.take_profit, idea.price_at_signal]
+    .filter((v): v is number => v != null);
+  if (points.length < 3) return null;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const span = max - min || 1;
+  const x = (v: number) => 4 + ((v - min) / span) * 92; // % with padding
+
+  return (
+    <div className="relative mt-1 h-10 w-full" aria-hidden>
+      <div className="absolute inset-x-0 top-3.5 h-1 rounded" style={{ background: "var(--border)" }} />
+      {idea.entry_low != null && idea.entry_high != null && (
+        <div
+          className="absolute top-3.5 h-1 rounded"
+          style={{
+            left: `${x(idea.entry_low)}%`,
+            width: `${Math.max(1, x(idea.entry_high) - x(idea.entry_low))}%`,
+            background: "color-mix(in srgb, var(--gain) 45%, transparent)",
+          }}
+        />
+      )}
+      {([
+        [idea.stop_loss, "stop", "var(--loss)"],
+        [idea.take_profit, "target", "var(--gold)"],
+        [idea.price_at_signal, "signal", "var(--ink-3)"],
+      ] as [number | null, string, string][]).map(([v, label, color]) =>
+        v != null ? (
+          <span key={label}>
+            <span
+              className="absolute top-2 h-4 w-0.5 rounded"
+              style={{ left: `${x(v)}%`, background: color }}
+            />
+            <span
+              className="absolute top-6 -translate-x-1/2 font-mono text-[9px] whitespace-nowrap"
+              style={{ left: `${x(v)}%`, color: "var(--ink-3)" }}
+            >
+              {label} {v}
+            </span>
+          </span>
+        ) : null,
+      )}
+    </div>
+  );
+}
+
+function IdeaCard({ idea }: { idea: Idea }) {
+  const [open, setOpen] = useState(false);
+  const dir = DIR_STYLE[idea.direction] ?? DIR_STYLE.watch;
+  return (
+    <article className="glass flex flex-col gap-2 p-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <a href={`/research/${idea.ticker}`} className="font-mono text-base font-bold hover:underline">
+          {idea.ticker}
+        </a>
+        <span
+          className="rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wider"
+          style={{ color: dir.color, background: `color-mix(in srgb, ${dir.color} 14%, transparent)` }}
+        >
+          {dir.label}
+        </span>
+        <span style={{ color: "var(--gold)" }}>
+          {"★".repeat(idea.rating)}
+          <span style={{ color: "var(--border)" }}>{"★".repeat(5 - idea.rating)}</span>
+        </span>
+        {idea.confidence != null && (
+          <span className="font-mono text-xs" style={{ color: "var(--ink-2)" }}>
+            {Math.round(idea.confidence * 100)}%
+          </span>
+        )}
+        {idea.horizon && (
+          <span className="text-xs" style={{ color: "var(--ink-3)" }}>{idea.horizon}</span>
+        )}
+        <span className="ml-auto text-xs" style={{ color: "var(--ink-3)" }}>
+          {idea.status === "active"
+            ? `expires ${idea.expires_at ? new Date(idea.expires_at).toLocaleDateString() : "—"}`
+            : `${idea.status}${idea.outcome ? ` · ${idea.outcome}` : ""}${
+                idea.realized_move_pct != null ? ` · ${idea.realized_move_pct > 0 ? "+" : ""}${idea.realized_move_pct}%` : ""
+              }`}
+        </span>
+      </div>
+
+      {idea.status === "active" && <Rails idea={idea} />}
+
+      <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-xs" style={{ color: "var(--ink-2)" }}>
+        {idea.position_size_pct != null && <span>size {idea.position_size_pct}%</span>}
+        {idea.price_at_signal != null && <span>signal @ {idea.price_at_signal}</span>}
+        {idea.close_price != null && <span>closed @ {idea.close_price}</span>}
+      </div>
+
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        className="self-start text-xs underline"
+        style={{ color: "var(--steel)" }}
+      >
+        {open ? "hide reasoning" : "reasoning & evidence"}
+      </button>
+      {open && (
+        <div className="text-sm" style={{ color: "var(--ink-2)" }}>
+          <p>{idea.reasoning}</p>
+          {idea.risk_factors.length > 0 && (
+            <p className="mt-1 text-xs" style={{ color: "var(--ink-3)" }}>
+              Risks: {idea.risk_factors.join(" · ")}
+            </p>
+          )}
+          <p className="mt-1 text-xs">
+            <a href={`/research/${idea.ticker}`} className="underline" style={{ color: "var(--steel)" }}>
+              Full memo →
+            </a>{" "}
+            <a href={`/command-center/${idea.analysis_id}`} className="underline" style={{ color: "var(--steel)" }}>
+              Source analysis →
+            </a>
+          </p>
+        </div>
+      )}
+    </article>
+  );
+}
+
+export default function IdeasPage() {
+  const router = useRouter();
+  const [view, setView] = useState<"active" | "closed">("active");
+  const [items, setItems] = useState<Idea[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  const load = useCallback(() => {
+    authFetch(`/v1/ideas?status=${view}`)
+      .then((r) => r.json())
+      .then((d) => { setItems(d.items ?? []); setLoaded(true); })
+      .catch(() => setLoaded(true));
+  }, [view]);
+
+  useEffect(() => {
+    if (!getToken()) { router.push("/login"); return; }
+    load();
+  }, [load, router]);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="glass flex items-center gap-3 px-5 py-3">
+        <h1 className="font-display text-2xl">Trade ideas</h1>
+        <span className="ml-auto flex gap-1">
+          {(["active", "closed"] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() => setView(v)}
+              className="rounded-lg px-3 py-1 text-sm"
+              style={
+                view === v
+                  ? { background: "var(--steel)", color: "var(--ground)", fontWeight: 600 }
+                  : { color: "var(--ink-2)" }
+              }
+            >
+              {v}
+            </button>
+          ))}
+        </span>
+      </div>
+
+      {!loaded ? (
+        <div className="glass p-8 text-sm" style={{ color: "var(--ink-3)" }}>Loading…</div>
+      ) : items.length === 0 ? (
+        <div className="glass p-8">
+          <p className="font-display text-xl mb-2">
+            {view === "active" ? "No active ideas" : "No closed ideas yet"}
+          </p>
+          <p className="text-sm" style={{ color: "var(--ink-2)" }}>
+            Conviction verdicts (4–5★ buys, 1–2★ sells) automatically become
+            trade ideas with entry, stop, and target levels.
+          </p>
+        </div>
+      ) : (
+        items.map((idea) => <IdeaCard key={idea.id} idea={idea} />)
+      )}
+      <Disclaimer />
+    </div>
+  );
+}

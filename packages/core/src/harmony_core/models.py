@@ -246,6 +246,55 @@ class PortfolioSnapshot(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+# ── Trade Ideas / signals (docs/07 module 4) ───────────────────────────
+
+SIGNAL_STATUSES = ("active", "triggered", "stopped", "expired")
+
+
+class Signal(Base):
+    """A trade idea derived from a completed decision (rating + confidence
+    thresholds); lifecycle active → triggered | stopped | expired, with the
+    realized move recorded for Phase 10 accuracy stats.
+    """
+
+    __tablename__ = "signals"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    analysis_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("analyses.id", ondelete="CASCADE"), unique=True
+    )
+    ticker: Mapped[str] = mapped_column(String(20), index=True)
+    direction: Mapped[str] = mapped_column(String(10))  # buy|sell|watch
+    rating: Mapped[int] = mapped_column(Integer)
+    confidence: Mapped[float | None] = mapped_column(Numeric(4, 3), default=None)
+    entry_low: Mapped[float | None] = mapped_column(Numeric(14, 4), default=None)
+    entry_high: Mapped[float | None] = mapped_column(Numeric(14, 4), default=None)
+    stop_loss: Mapped[float | None] = mapped_column(Numeric(14, 4), default=None)
+    take_profit: Mapped[float | None] = mapped_column(Numeric(14, 4), default=None)
+    position_size_pct: Mapped[float | None] = mapped_column(Numeric(5, 2), default=None)
+    reasoning: Mapped[str] = mapped_column(Text, default="")
+    risk_factors: Mapped[list] = mapped_column(JSONB, default=list)
+    horizon: Mapped[str | None] = mapped_column(String(40), default=None)
+    price_at_signal: Mapped[float | None] = mapped_column(Numeric(14, 4), default=None)
+    status: Mapped[str] = mapped_column(String(15), default="active", index=True)
+    # one-shot alert flags (entry-zone reached / stop proximity)
+    notified_entry: Mapped[bool] = mapped_column(Boolean, default=False)
+    notified_stop: Mapped[bool] = mapped_column(Boolean, default=False)
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    close_price: Mapped[float | None] = mapped_column(Numeric(14, 4), default=None)
+    realized_move_pct: Mapped[float | None] = mapped_column(Numeric(8, 4), default=None)
+    outcome: Mapped[str | None] = mapped_column(String(10), default=None)  # win|loss|neutral
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 # ── Admin: engine config, provider keys, templates, audit (docs/08) ────
 
 
@@ -320,7 +369,7 @@ class AuditLog(Base):
 
 # ── Notifications (docs/10) ────────────────────────────────────────────
 
-NOTIF_TYPES = ("analysis_complete", "analysis_failed", "signal")
+NOTIF_TYPES = ("analysis_complete", "analysis_failed", "signal", "price_alert")
 CHANNELS = ("in_app", "push", "email")
 
 
@@ -397,4 +446,5 @@ RLS_TABLES = (
     "tenant_provider_keys",
     "notification_templates",
     "audit_log",
+    "signals",
 )

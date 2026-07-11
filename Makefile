@@ -3,7 +3,7 @@
 test: test-py test-web
 
 test-py:
-	.venv/bin/python -m pytest packages/engine/tests -q
+	.venv/bin/python -m pytest packages/engine/tests packages/core/tests -q
 
 test-web:
 	cd apps/web && npx -y pnpm@9 build

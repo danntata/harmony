@@ -118,10 +118,10 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ## Phase 8 — Trade Ideas Center + signals
 
-- [ ] Signal model: derive buy/sell/watch signals from completed decisions (rating thresholds + confidence), with entry zone, stop-loss, take-profit, position-size suggestion from the Trader/Risk structured outputs; `signals` table with lifecycle (active → triggered/expired).
-- [ ] `/ideas` page: active signals ranked by conviction, each card showing reasoning, evidence links to the source report, risk factors, time horizon, and the mandatory disclaimer.
-- [ ] Price-alert engine: worker cron checks watchlist/signal levels against quotes (entry zone reached, stop proximity); emits notification events (Phase 5 channels light up for real).
-- [ ] Outcome tracking: when a signal expires or triggers, record realized move vs signal for Phase 10 accuracy stats.
+- [x] Signal model: derive buy/sell/watch signals from completed decisions (rating thresholds + confidence), with entry zone, stop-loss, take-profit, position-size suggestion from the Trader/Risk structured outputs; `signals` table with lifecycle (active → triggered/expired). *(migration 0007; ≥4→buy ≤2→sell 3+conf≥.75→watch; coherent proposal levels else % fallbacks, mirrored for shorts; expiry parsed from horizon)*
+- [x] `/ideas` page: active signals ranked by conviction, each card showing reasoning, evidence links to the source report, risk factors, time horizon, and the mandatory disclaimer. *(entry/stop/target rails; active/closed views; verified in browser incl. mirrored sell rails)*
+- [x] Price-alert engine: worker cron checks watchlist/signal levels against quotes (entry zone reached, stop proximity); emits notification events (Phase 5 channels light up for real). *(10-min cron + on-demand admin trigger; one-shot flags — duplicate-alert test passes; price_alert type added, quiet-hours exempt)*
+- [x] Outcome tracking: when a signal expires or triggers, record realized move vs signal for Phase 10 accuracy stats. *(close on target/stop/expiry; realized_move_pct sign-adjusted for shorts; win/loss/neutral at ±1%; watcher notified of outcome — covered by lifecycle test)*
 
 ---
 

@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, timedelta
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
@@ -319,6 +319,17 @@ async def reset_template(notif_type: str, auth: Auth, session: TenantSession):
     if row:
         await session.delete(row)
         await _audit(session, auth, "template.reset", {"notif_type": notif_type})
+
+
+# ── signals: on-demand lifecycle evaluation ─────────────────────────────
+
+
+@router.post("/signals/evaluate", status_code=202)
+async def evaluate_signals_now(request: Request, auth: Auth, session: TenantSession):
+    """Enqueue the price-alert engine immediately (cron runs it every 10 min)."""
+    await request.app.state.arq.enqueue_job("evaluate_all_signals")
+    await _audit(session, auth, "signals.evaluated", {})
+    return {"queued": True}
 
 
 # ── usage (basic until Phase 7 lands) ───────────────────────────────────

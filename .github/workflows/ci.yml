@@ -16,7 +16,7 @@ jobs:
           uv venv
           uv pip install ./packages/core ./packages/engine ./apps/api ./apps/worker pytest
       - name: Engine tests
-        run: uv run pytest packages/engine/tests -q
+        run: uv run pytest packages/engine/tests packages/core/tests -q
 
   web:
     runs-on: ubuntu-latest

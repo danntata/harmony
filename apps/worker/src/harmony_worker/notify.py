@@ -38,7 +38,7 @@ class _SafeVars(dict):
 
 log = logging.getLogger("harmony.notify")
 
-URGENT_TYPES = {"analysis_failed"}  # exempt from quiet hours (docs/10 §10.3)
+URGENT_TYPES = {"analysis_failed", "price_alert"}  # quiet-hours exempt (docs/10 §10.3)
 
 
 def _user_channel(user_id) -> str:

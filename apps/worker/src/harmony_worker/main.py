@@ -189,16 +189,20 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
                 total_cost += float(ev.data.get("cost_usd") or 0)
 
         async with _tenant_session(ctx, tid) as session:
-            session.add(
-                Report(
-                    analysis_id=aid,
-                    tenant_id=tid,
-                    ticker=ticker,
-                    trade_date=trade_date,
-                    sections=report.sections,
-                    decision=report.decision,
-                )
+            report_row = Report(
+                analysis_id=aid,
+                tenant_id=tid,
+                ticker=ticker,
+                trade_date=trade_date,
+                sections=report.sections,
+                decision=report.decision,
             )
+            session.add(report_row)
+            await session.flush()
+            # Conviction verdicts become trade ideas (docs/07 module 4)
+            from harmony_core.signals import create_signal_from_report
+
+            await create_signal_from_report(session, ctx["redis"], report_row)
             await session.commit()
 
         seq += 1
@@ -286,11 +290,81 @@ async def snapshot_all_portfolios(ctx) -> None:
     log.info("snapshotted %d portfolios across %d tenants", count, len(tenant_ids))
 
 
+async def _watchers_of(ctx, tenant_id: uuid.UUID, ticker: str) -> set[uuid.UUID]:
+    from harmony_core.models import Watchlist, WatchlistItem
+
+    async with _tenant_session(ctx, tenant_id) as session:
+        return set(
+            (await session.execute(
+                select(Watchlist.user_id)
+                .join(WatchlistItem, WatchlistItem.watchlist_id == Watchlist.id)
+                .where(WatchlistItem.ticker == ticker)
+            )).scalars().all()
+        )
+
+
+ALERT_COPY = {
+    "entry_zone": (
+        "price_alert",
+        "{ticker} entered the entry zone",
+        "Now at {price} — idea entry {lo}–{hi}.",
+    ),
+    "stop_proximity": (
+        "price_alert",
+        "{ticker} is near its stop",
+        "Now at {price}, within 2% of stop {stop}.",
+    ),
+    "closed": (
+        "signal",
+        "{ticker} idea {status}: {outcome}",
+        "Closed at {price} — {move}% realized vs signal price.",
+    ),
+}
+
+
+async def evaluate_all_signals(ctx) -> None:
+    """Price-alert engine (docs/07 module 4): advances signal lifecycles and
+    notifies watchers. Runs every 10 minutes + on-demand via the admin API."""
+    from harmony_core.models import Tenant
+    from harmony_core.signals import evaluate_signals
+
+    async with ctx["db"]() as session:
+        tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()
+
+    for tenant_id in tenant_ids:
+        async with _tenant_session(ctx, tenant_id) as session:
+            events = await evaluate_signals(session, ctx["redis"])
+            await session.commit()
+        for ev in events:
+            s = ev["signal"]
+            notif_type, title_tmpl, body_tmpl = ALERT_COPY[ev["kind"]]
+            vars_ = {
+                "ticker": s.ticker,
+                "price": round(ev["price"], 2),
+                "lo": s.entry_low, "hi": s.entry_high, "stop": s.stop_loss,
+                "status": s.status, "outcome": s.outcome,
+                "move": s.realized_move_pct,
+            }
+            for user_id in await _watchers_of(ctx, tenant_id, s.ticker):
+                await dispatch(
+                    ctx, _tenant_session, tenant_id, user_id,
+                    notif_type,
+                    title_tmpl.format(**vars_),
+                    body_tmpl.format(**vars_),
+                    {"path": "/ideas"},
+                    template_vars={"ticker": s.ticker, "rating": s.rating,
+                                   "action": s.direction.upper(),
+                                   "confidence": ""},
+                )
+
+
 class WorkerSettings:
-    functions = [run_analysis]
+    functions = [run_analysis, evaluate_all_signals]
     cron_jobs = [
         # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe
-        cron(snapshot_all_portfolios, hour=21, minute=10)
+        cron(snapshot_all_portfolios, hour=21, minute=10),
+        # price-alert engine: every 10 minutes
+        cron(evaluate_all_signals, minute={0, 10, 20, 30, 40, 50}),
     ]
     on_startup = startup
     on_shutdown = shutdown
