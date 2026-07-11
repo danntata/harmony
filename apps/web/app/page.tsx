@@ -2,32 +2,112 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import Disclaimer from "../components/Disclaimer";
 import { authFetch, getToken } from "../lib/auth";
 
-type AnalysisRow = {
-  id: string;
-  ticker: string;
-  status: string;
-  trade_date: string;
-  created_at: string;
+type Dashboard = {
+  portfolio: {
+    total_value: number;
+    day_pnl: number;
+    day_pnl_pct: number | null;
+    month_pct: number | null;
+    allocation: { ticker: string; weight_pct: number; value: number }[];
+    risk: {
+      top_position: { ticker: string; weight_pct: number } | null;
+      concentration_warning: boolean;
+      diversification_score: number | null;
+      sharpe: number | null;
+      sharpe_status: string;
+    };
+    spark: { date: string; value: number }[];
+  } | null;
+  watchlist: { ticker: string; decision: { rating?: number; action?: string } | null }[];
+  ai_conviction: { ticker: string; rating: number; action: string }[];
+  divergences: { ticker: string; message: string }[];
+  active_analyses: { id: string; ticker: string; status: string; current_node: string | null }[];
 };
 
-export default function Launcher() {
+const DONUT_COLORS = ["var(--steel)", "var(--gold)", "var(--gain)", "var(--loss)", "var(--ink-3)"];
+
+function money(v: number | null | undefined): string {
+  if (v == null) return "—";
+  return v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+}
+
+function Sparkline({ points }: { points: { value: number }[] }) {
+  if (points.length < 2)
+    return (
+      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
+        Performance curve appears after a few daily snapshots.
+      </p>
+    );
+  const values = points.map((p) => p.value);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const step = 300 / (values.length - 1);
+  const d = values
+    .map((v, i) => `${i === 0 ? "M" : "L"}${(i * step).toFixed(1)},${(56 - ((v - min) / span) * 48).toFixed(1)}`)
+    .join(" ");
+  return (
+    <svg viewBox="0 0 300 60" className="w-full" role="img" aria-label="Portfolio performance">
+      <path d={`${d} L300,60 L0,60 Z`} fill="var(--steel)" opacity="0.14" />
+      <path d={d} fill="none" stroke="var(--steel)" strokeWidth="2" />
+      <circle cx="300" cy={56 - ((values[values.length - 1] - min) / span) * 48} r="3" fill="var(--steel)" />
+    </svg>
+  );
+}
+
+function Donut({ slices }: { slices: { ticker: string; weight_pct: number }[] }) {
+  const C = 2 * Math.PI * 40;
+  let offset = 0;
+  return (
+    <svg viewBox="0 0 120 120" className="w-28" role="img" aria-label="Allocation">
+      <g transform="rotate(-90 60 60)">
+        <circle cx="60" cy="60" r="40" fill="none" stroke="var(--border)" strokeWidth="14" />
+        {slices.map((s, i) => {
+          const len = (s.weight_pct / 100) * C;
+          const el = (
+            <circle
+              key={s.ticker}
+              cx="60" cy="60" r="40" fill="none"
+              stroke={DONUT_COLORS[i % DONUT_COLORS.length]}
+              strokeWidth="14"
+              strokeDasharray={`${len} ${C - len}`}
+              strokeDashoffset={-offset}
+            />
+          );
+          offset += len;
+          return el;
+        })}
+      </g>
+      <text x="60" y="64" textAnchor="middle" fontSize="13" fontWeight="600" fill="var(--ink)">
+        {slices.length}
+      </text>
+    </svg>
+  );
+}
+
+export default function ExecutiveDashboard() {
   const router = useRouter();
+  const [data, setData] = useState<Dashboard | null>(null);
   const [ticker, setTicker] = useState("NVDA");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [recent, setRecent] = useState<AnalysisRow[]>([]);
 
   useEffect(() => {
     if (!getToken()) {
       router.push("/login");
       return;
     }
-    authFetch(`/v1/analyses?limit=10`)
-      .then((r) => r.json())
-      .then((d) => setRecent(d.items ?? []))
-      .catch(() => {});
+    const load = () =>
+      authFetch("/v1/dashboard")
+        .then((r) => r.json())
+        .then(setData)
+        .catch(() => {});
+    load();
+    const poll = setInterval(load, 30_000);
+    return () => clearInterval(poll);
   }, [router]);
 
   async function run(e: React.FormEvent) {
@@ -35,13 +115,12 @@ export default function Launcher() {
     setBusy(true);
     setError(null);
     try {
-      const res = await authFetch(`/v1/analyses`, {
+      const res = await authFetch("/v1/analyses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ticker: ticker.trim().toUpperCase() }),
       });
-      if (res.status === 429)
-        throw new Error("Analysis limit reached — try again later.");
+      if (res.status === 429) throw new Error("Analysis limit reached — try again later.");
       if (!res.ok) throw new Error(`API responded ${res.status}`);
       const { id } = await res.json();
       router.push(`/command-center/${id}`);
@@ -51,74 +130,165 @@ export default function Launcher() {
     }
   }
 
-  return (
-    <div className="flex flex-col gap-8">
-      <section className="glass p-8">
-        <h1 className="font-display text-3xl mb-2">Run an analysis</h1>
-        <p className="mb-6 text-sm" style={{ color: "var(--ink-2)" }}>
-          Five agent teams — analysts, researchers, trader, risk, portfolio
-          manager — study one ticker and stream their reasoning live.
-        </p>
-        <form onSubmit={run} className="flex gap-3">
-          <input
-            value={ticker}
-            onChange={(e) => setTicker(e.target.value)}
-            placeholder="Ticker — e.g. NVDA, 0700.HK, BTC-USD"
-            className="glass flex-1 px-4 py-2 font-mono outline-none focus:ring-2"
-            aria-label="Ticker"
-          />
-          <button
-            type="submit"
-            disabled={busy || !ticker.trim()}
-            className="px-5 py-2 rounded-xl font-semibold text-sm disabled:opacity-50"
-            style={{ background: "var(--steel)", color: "var(--ground)" }}
-          >
-            {busy ? "Starting…" : "Analyze"}
-          </button>
-        </form>
-        {error && (
-          <p className="mt-3 text-sm" style={{ color: "var(--loss)" }}>
-            {error} — is the API running? (docker compose up)
-          </p>
-        )}
-      </section>
+  const p = data?.portfolio;
+  const ACTION: Record<string, string> = {
+    strong_buy: "STRONG BUY", buy: "BUY", hold: "HOLD", sell: "SELL", strong_sell: "STRONG SELL",
+  };
 
-      {recent.length > 0 && (
-        <section>
-          <h2
-            className="text-xs font-semibold uppercase tracking-widest mb-3"
-            style={{ color: "var(--ink-3)" }}
+  return (
+    <div className="flex flex-col gap-5">
+      {/* stat tiles */}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="glass p-4">
+          <div className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
+            Portfolio value
+          </div>
+          <div className="font-mono text-xl font-semibold">{money(p?.total_value)}</div>
+        </div>
+        <div className="glass p-4">
+          <div className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
+            Day P&L
+          </div>
+          <div
+            className="font-mono text-xl font-semibold"
+            style={{ color: (p?.day_pnl ?? 0) >= 0 ? "var(--gain)" : "var(--loss)" }}
           >
-            Recent analyses
-          </h2>
-          <ul className="flex flex-col gap-2">
-            {recent.map((a) => (
-              <li key={a.id}>
-                <a
-                  href={`/command-center/${a.id}`}
-                  className="glass flex items-center gap-4 px-4 py-2 text-sm hover:opacity-80"
-                >
-                  <span className="font-mono font-semibold">{a.ticker}</span>
-                  <span style={{ color: "var(--ink-3)" }}>{a.trade_date}</span>
-                  <span
-                    className="ml-auto text-xs font-semibold uppercase"
-                    style={{
-                      color:
-                        a.status === "completed"
-                          ? "var(--gain)"
-                          : a.status === "failed"
-                            ? "var(--loss)"
-                            : "var(--gold)",
-                    }}
-                  >
-                    {a.status}
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        </section>
+            {p ? `${p.day_pnl >= 0 ? "+" : ""}${money(p.day_pnl)}` : "—"}
+          </div>
+          {p?.day_pnl_pct != null && (
+            <div className="text-xs" style={{ color: "var(--ink-3)" }}>{p.day_pnl_pct}%</div>
+          )}
+        </div>
+        <div className="glass p-4">
+          <div className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
+            Since first snapshot
+          </div>
+          <div className="font-mono text-xl font-semibold">
+            {p?.month_pct != null ? `${p.month_pct > 0 ? "+" : ""}${p.month_pct}%` : "—"}
+          </div>
+        </div>
+        <div className="glass p-4">
+          <div className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
+            Sharpe
+          </div>
+          <div className="font-mono text-xl font-semibold">{p?.risk.sharpe ?? "—"}</div>
+          {p && p.risk.sharpe == null && (
+            <div className="text-[10px]" style={{ color: "var(--ink-3)" }}>{p.risk.sharpe_status}</div>
+          )}
+        </div>
+      </div>
+
+      {p?.risk.concentration_warning && p.risk.top_position && (
+        <div className="glass border-l-4 px-4 py-2.5 text-sm" style={{ borderLeftColor: "var(--loss)" }}>
+          <b>Concentration risk:</b> {p.risk.top_position.ticker} is{" "}
+          {p.risk.top_position.weight_pct}% of your portfolio.
+        </div>
       )}
+      {data?.divergences.map((d) => (
+        <div key={d.ticker} className="glass border-l-4 px-4 py-2.5 text-sm" style={{ borderLeftColor: "var(--gold)" }}>
+          <b>AI divergence:</b> {d.message}{" "}
+          <a href={`/research/${d.ticker}`} className="underline" style={{ color: "var(--steel)" }}>
+            review →
+          </a>
+        </div>
+      ))}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="glass p-4 lg:col-span-2">
+          <h2 className="mb-2 text-[10px] font-semibold uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
+            Performance
+          </h2>
+          <Sparkline points={p?.spark ?? []} />
+        </div>
+        <div className="glass flex items-center gap-4 p-4">
+          <Donut slices={p?.allocation ?? []} />
+          <div className="flex flex-col gap-1 text-xs">
+            {(p?.allocation ?? []).slice(0, 5).map((a, i) => (
+              <span key={a.ticker}>
+                <b style={{ color: DONUT_COLORS[i % DONUT_COLORS.length] }}>■</b>{" "}
+                <span className="font-mono">{a.ticker}</span> {a.weight_pct}%
+              </span>
+            ))}
+            {!p?.allocation.length && (
+              <a href="/portfolio" className="underline" style={{ color: "var(--steel)" }}>
+                Add holdings →
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* run analysis */}
+        <section className="glass p-5">
+          <h2 className="font-display text-xl mb-1">Run an analysis</h2>
+          <p className="mb-4 text-sm" style={{ color: "var(--ink-2)" }}>
+            Five agent teams study one ticker and stream their reasoning live.
+          </p>
+          <form onSubmit={run} className="flex gap-2">
+            <input
+              value={ticker}
+              onChange={(e) => setTicker(e.target.value)}
+              className="glass min-w-0 flex-1 px-3 py-2 font-mono outline-none"
+              aria-label="Ticker"
+            />
+            <button
+              type="submit"
+              disabled={busy || !ticker.trim()}
+              className="rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-50"
+              style={{ background: "var(--steel)", color: "var(--ground)" }}
+            >
+              {busy ? "Starting…" : "Analyze"}
+            </button>
+          </form>
+          {error && <p className="mt-2 text-sm" style={{ color: "var(--loss)" }}>{error}</p>}
+          {data && data.active_analyses.length > 0 && (
+            <ul className="mt-4 flex flex-col gap-1.5">
+              {data.active_analyses.map((a) => (
+                <li key={a.id}>
+                  <a href={`/command-center/${a.id}`} className="flex items-center gap-2 text-sm hover:underline">
+                    <span className="font-mono font-semibold">{a.ticker}</span>
+                    <span className="text-xs" style={{ color: "var(--gold)" }}>
+                      ● {a.status}{a.current_node ? ` · ${a.current_node}` : ""}
+                    </span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* AI conviction + watchlist strip */}
+        <section className="glass p-5">
+          <h2 className="mb-2 text-[10px] font-semibold uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
+            AI conviction
+          </h2>
+          {data?.ai_conviction.length ? (
+            <ul className="flex flex-col">
+              {data.ai_conviction.map((c) => (
+                <li key={c.ticker} className="flex items-center gap-3 border-b py-1.5 text-sm last:border-0" style={{ borderColor: "var(--border)" }}>
+                  <a href={`/research/${c.ticker}`} className="font-mono font-semibold hover:underline">{c.ticker}</a>
+                  <span style={{ color: "var(--gold)" }}>
+                    {"★".repeat(c.rating)}<span style={{ color: "var(--border)" }}>{"★".repeat(5 - c.rating)}</span>
+                  </span>
+                  <span className="ml-auto text-xs font-semibold uppercase" style={{ color: "var(--ink-2)" }}>
+                    {ACTION[c.action] ?? c.action}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm" style={{ color: "var(--ink-3)" }}>
+              Ratings appear once you analyze watched or held tickers.
+            </p>
+          )}
+          <a href="/watchlist" className="mt-3 inline-block text-xs underline" style={{ color: "var(--steel)" }}>
+            Manage watchlist →
+          </a>
+        </section>
+      </div>
+
+      <Disclaimer />
     </div>
   );
 }

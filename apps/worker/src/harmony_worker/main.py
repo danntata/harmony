@@ -5,8 +5,9 @@ import time
 import uuid
 
 import redis.asyncio as aioredis
+from arq import cron
 from arq.connections import RedisSettings
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from harmony_core.db import channel_for, make_engine, make_session_factory
 from harmony_core.models import Analysis, AnalysisEvent, Report, utcnow
@@ -235,8 +236,34 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             )
 
 
+async def snapshot_all_portfolios(ctx) -> None:
+    """Nightly valuation snapshot for every portfolio (feeds performance
+    curves + Sharpe). Iterates tenants so forced RLS stays satisfied."""
+    from harmony_core.models import Portfolio, Tenant
+    from harmony_core.valuation import snapshot_portfolio
+
+    async with ctx["db"]() as session:  # tenants table has no RLS
+        tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()
+
+    count = 0
+    for tenant_id in tenant_ids:
+        async with _tenant_session(ctx, tenant_id) as session:
+            portfolios = (
+                (await session.execute(select(Portfolio))).scalars().all()
+            )
+            for portfolio in portfolios:
+                await snapshot_portfolio(session, ctx["redis"], portfolio)
+                count += 1
+            await session.commit()
+    log.info("snapshotted %d portfolios across %d tenants", count, len(tenant_ids))
+
+
 class WorkerSettings:
     functions = [run_analysis]
+    cron_jobs = [
+        # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe
+        cron(snapshot_all_portfolios, hour=21, minute=10)
+    ]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(

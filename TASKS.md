@@ -23,7 +23,7 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 - [x] Stub engine streaming full event taxonomy over SSE with Postgres replay
 - [x] Command Center page rendering live stream in frost-glass tokens
 - [x] Initial git commit (split from commit+push per rule 6)
-- [ ] Push to remote (blocked on: user providing remote URL)
+- [!] Push to remote — origin set to https://github.com/danntata/harmony.git (2026-07-11). *(BLOCKED: no git credentials on this machine — run `gh auth login` or configure a credential helper, then `git push -u origin main`.)*
 
 ---
 
@@ -95,11 +95,11 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ## Phase 6 — Executive Dashboard + Portfolio Intelligence (manual)
 
-- [ ] Portfolio schema: `portfolios`, `holdings` (ticker, qty, cost basis, opened_at), manual CRUD UI + CSV import with column mapping and validation preview.
-- [ ] Valuation job: nightly + on-demand pricing of holdings (cached quotes), snapshots into `portfolio_snapshots` for performance curves.
-- [ ] Executive Dashboard `/`: portfolio value, daily P&L, monthly performance sparkline, allocation donut, concentration warnings, watchlist strip with latest AI ratings, "active analyses" panel.
-- [ ] Risk metrics: exposure by sector, top-position concentration %, simple diversification score; Sharpe from snapshot series once ≥30 days of data (show "collecting data" state before).
-- [ ] AI-vs-holdings view: latest decision rating for each held ticker, flag divergences ("You hold X, PM rating is 2/5").
+- [x] Portfolio schema: `portfolios`, `holdings` (ticker, qty, cost basis, opened_at), manual CRUD UI + CSV import with column mapping and validation preview. *(migration 0005 w/ RLS; client-side CSV parse → column-map UI → dry_run validation → commit; sector is user-supplied until a fundamentals provider lands)*
+- [x] Valuation job: nightly + on-demand pricing of holdings (cached quotes), snapshots into `portfolio_snapshots` for performance curves. *(harmony_core.valuation shared by API + worker arq cron 21:10 UTC, idempotent upsert; marketdata moved to core)*
+- [x] Executive Dashboard `/`: portfolio value, daily P&L, monthly performance sparkline, allocation donut, concentration warnings, watchlist strip with latest AI ratings, "active analyses" panel. *(single /v1/dashboard aggregate; launcher folded in; verified in browser with live AV pricing)*
+- [x] Risk metrics: exposure by sector, top-position concentration %, simple diversification score; Sharpe from snapshot series once ≥30 days of data (show "collecting data" state before). *(1-HHI diversification; sector chips; collecting-data state verified)*
+- [x] AI-vs-holdings view: latest decision rating for each held ticker, flag divergences ("You hold X, PM rating is 2/5"). *(verified: held ticker rated 2/5 → dashboard divergence banner with review link)*
 
 ---
 

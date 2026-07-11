@@ -57,7 +57,18 @@
       "Bash(python3 -c 'import json,sys; d=json.load\\(sys.stdin\\); print\\(\"config_snapshot:\", d[\"config_snapshot\"]\\)')",
       "Bash(git commit -q -m 'phase-4: Command Center v2 — animated pipeline, debate columns, decision panel, per-run depth *)",
       "Bash(uv run *)",
-      "Bash(git commit -q -m 'phase-5: notifications — dispatcher, in-app bell \\(live SSE\\), web push, SMTP email, preferences *)"
+      "Bash(git commit -q -m 'phase-5: notifications — dispatcher, in-app bell \\(live SSE\\), web push, SMTP email, preferences *)",
+      "Bash(git remote *)",
+      "Bash(git push *)",
+      "Bash(gh auth *)",
+      "Bash(gh repo *)",
+      "Bash(git mv *)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_portfolio_flow.py -x -q)",
+      "Bash(grep -vE \"^\\\\s*$\")",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_research_flow.py -q)",
+      "Bash(curl -s http://localhost:3000/portfolio -o /dev/null -w 'portfolio page: HTTP %{http_code}\\\\n')",
+      "Bash(python3 -c 'import json,sys; d=json.load\\(sys.stdin\\); print\\(\"positions:\", [\\(p[\"ticker\"], p[\"value\"]\\) for p in d[\"valuation\"][\"positions\"]]\\)')",
+      "Bash(git commit -q -m 'phase-6: Executive Dashboard + Portfolio Intelligence *)"
     ]
   }
 }

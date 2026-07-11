@@ -22,6 +22,9 @@ export default function AuthNav() {
           <a href="/watchlist" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Watchlist
           </a>
+          <a href="/portfolio" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+            Portfolio
+          </a>
         </>
       )}
       {signedIn ? (

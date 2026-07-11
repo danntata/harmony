@@ -7,7 +7,7 @@ Schema is managed by alembic (infra/migrations); the API container runs
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -180,6 +180,60 @@ class WatchlistItem(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+# ── Portfolio Intelligence (docs/07 module 5) ──────────────────────────
+
+
+class Portfolio(Base):
+    __tablename__ = "portfolios"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(80), default="My Portfolio")
+    base_currency: Mapped[str] = mapped_column(String(3), default="USD")
+    source: Mapped[str] = mapped_column(String(20), default="manual")  # manual|csv
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Holding(Base):
+    __tablename__ = "holdings"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    portfolio_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), index=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    ticker: Mapped[str] = mapped_column(String(20))
+    quantity: Mapped[float] = mapped_column(Numeric(18, 6))
+    cost_basis: Mapped[float | None] = mapped_column(Numeric(14, 4), default=None)  # per share
+    # User-supplied until a fundamentals provider fills it (docs/08 §8.4)
+    sector: Mapped[str] = mapped_column(String(40), default="Unassigned")
+    opened_at: Mapped[date | None] = mapped_column(Date, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class PortfolioSnapshot(Base):
+    """Daily valuation for performance curves / Sharpe (worker cron)."""
+
+    __tablename__ = "portfolio_snapshots"
+
+    portfolio_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), primary_key=True
+    )
+    snapshot_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    total_value: Mapped[float] = mapped_column(Numeric(16, 2))
+    total_cost: Mapped[float | None] = mapped_column(Numeric(16, 2), default=None)
+    positions: Mapped[dict] = mapped_column(JSONB, default=dict)  # {ticker: value}
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 # ── Notifications (docs/10) ────────────────────────────────────────────
 
 NOTIF_TYPES = ("analysis_complete", "analysis_failed", "signal")
@@ -252,4 +306,7 @@ RLS_TABLES = (
     "watchlists",
     "watchlist_items",
     "notifications",
+    "portfolios",
+    "holdings",
+    "portfolio_snapshots",
 )
