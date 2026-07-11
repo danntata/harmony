@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from harmony_core.db import make_engine, make_session_factory
 
 from .routers import (
+    admin,
     analyses,
     auth,
     dashboard,
@@ -59,3 +60,4 @@ app.include_router(watchlist.router, prefix="/v1")
 app.include_router(notifications.router, prefix="/v1")
 app.include_router(portfolios.router, prefix="/v1")
 app.include_router(dashboard.router, prefix="/v1")
+app.include_router(admin.router, prefix="/v1")

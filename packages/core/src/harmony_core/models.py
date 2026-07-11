@@ -7,7 +7,19 @@ Schema is managed by alembic (infra/migrations); the API container runs
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Integer,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -234,6 +246,78 @@ class PortfolioSnapshot(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+# ── Admin: engine config, provider keys, templates, audit (docs/08) ────
+
+
+class TenantLLMConfig(Base):
+    __tablename__ = "tenant_llm_configs"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    llm_provider: Mapped[str] = mapped_column(String(30), default="anthropic")
+    deep_think_llm: Mapped[str] = mapped_column(String(80), default="claude-fable-5")
+    quick_think_llm: Mapped[str] = mapped_column(
+        String(80), default="claude-haiku-4-5-20251001"
+    )
+    max_debate_rounds: Mapped[int] = mapped_column(Integer, default=2)
+    monthly_spend_cap_usd: Mapped[float | None] = mapped_column(
+        Numeric(10, 2), default=None
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class TenantProviderKey(Base):
+    """LLM/data-provider API keys, AES-GCM encrypted at rest (write-only API)."""
+
+    __tablename__ = "tenant_provider_keys"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(40))
+    encrypted_key: Mapped[bytes] = mapped_column(LargeBinary)
+    key_last4: Mapped[str] = mapped_column(String(4))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class NotificationTemplate(Base):
+    """Tenant override for notification copy; absent row = platform default."""
+
+    __tablename__ = "notification_templates"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    notif_type: Mapped[str] = mapped_column(String(40), primary_key=True)
+    title_tmpl: Mapped[str] = mapped_column(Text)
+    body_tmpl: Mapped[str] = mapped_column(Text)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class AuditLog(Base):
+    """Insert-only (DB grant enforces immutability for the app role)."""
+
+    __tablename__ = "audit_log"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger, Identity(always=True), primary_key=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    actor_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    action: Mapped[str] = mapped_column(String(60))
+    target: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 # ── Notifications (docs/10) ────────────────────────────────────────────
 
 NOTIF_TYPES = ("analysis_complete", "analysis_failed", "signal")
@@ -309,4 +393,8 @@ RLS_TABLES = (
     "portfolios",
     "holdings",
     "portfolio_snapshots",
+    "tenant_llm_configs",
+    "tenant_provider_keys",
+    "notification_templates",
+    "audit_log",
 )

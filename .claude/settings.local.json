@@ -68,7 +68,15 @@
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_research_flow.py -q)",
       "Bash(curl -s http://localhost:3000/portfolio -o /dev/null -w 'portfolio page: HTTP %{http_code}\\\\n')",
       "Bash(python3 -c 'import json,sys; d=json.load\\(sys.stdin\\); print\\(\"positions:\", [\\(p[\"ticker\"], p[\"value\"]\\) for p in d[\"valuation\"][\"positions\"]]\\)')",
-      "Bash(git commit -q -m 'phase-6: Executive Dashboard + Portfolio Intelligence *)"
+      "Bash(git commit -q -m 'phase-6: Executive Dashboard + Portfolio Intelligence *)",
+      "Bash(git fetch *)",
+      "Bash(git ls-tree *)",
+      "Bash(git -c user.email=danndantata@gmail.com merge origin/main --allow-unrelated-histories -X ours -m 'merge GitHub auto-init commit \\(keep project README\\) *)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_portfolio_flow.py::test_snapshot_and_dashboard -q)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_portfolio_flow.py -q)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_admin_flow.py -q)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q --tb=short)",
+      "Bash(git commit -q -m 'phase-9\\(admin\\): admin panel + immutable audit log \\(billing/tiers deferred by user\\) *)"
     ]
   }
 }

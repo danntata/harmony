@@ -1,0 +1,391 @@
+import uuid
+from datetime import date, timedelta
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from harmony_core.models import (
+    NOTIF_TYPES,
+    ROLES,
+    Analysis,
+    AnalysisEvent,
+    AuditLog,
+    Membership,
+    NotificationTemplate,
+    TenantLLMConfig,
+    TenantProviderKey,
+    TenantSettings,
+    User,
+)
+
+from ..crypto import encrypt_secret
+from ..deps import Auth, TenantSession, require_role
+
+router = APIRouter(
+    prefix="/admin",
+    tags=["admin"],
+    dependencies=[require_role("admin", "super_admin")],
+)
+
+KNOWN_PROVIDERS = ("anthropic", "openai", "google", "deepseek", "openrouter",
+                   "ollama", "alpha_vantage", "polygon", "finnhub")
+KNOWN_LLM_PROVIDERS = ("anthropic", "openai", "google", "deepseek",
+                       "openrouter", "ollama")
+
+
+async def _audit(session, auth, action: str, target: dict) -> None:
+    session.add(
+        AuditLog(
+            tenant_id=auth.tenant_id,
+            actor_user_id=auth.user_id,
+            action=action,
+            target=target,
+        )
+    )
+
+
+# ── branding ────────────────────────────────────────────────────────────
+
+
+class BrandingIn(BaseModel):
+    brand_name: str = Field(min_length=1, max_length=120)
+    theme_tokens: dict[str, str] = Field(default_factory=dict)
+    logo_light_url: str | None = None
+    logo_dark_url: str | None = None
+
+
+@router.get("/branding")
+async def get_branding(auth: Auth, session: TenantSession):
+    settings = await session.get(TenantSettings, auth.tenant_id)
+    if settings is None:
+        raise HTTPException(404, "tenant settings missing — run the seed script")
+    return {
+        "brand_name": settings.brand_name,
+        "theme_tokens": settings.theme_tokens,
+        "logo_light_url": settings.logo_light_url,
+        "logo_dark_url": settings.logo_dark_url,
+    }
+
+
+@router.put("/branding")
+async def put_branding(body: BrandingIn, auth: Auth, session: TenantSession):
+    tokens = {
+        k: v for k, v in body.theme_tokens.items()
+        if k.startswith("--") and len(v) < 60
+    }
+    settings = await session.get(TenantSettings, auth.tenant_id)
+    if settings is None:
+        settings = TenantSettings(tenant_id=auth.tenant_id, brand_name=body.brand_name)
+        session.add(settings)
+    settings.brand_name = body.brand_name
+    settings.theme_tokens = tokens
+    settings.logo_light_url = body.logo_light_url
+    settings.logo_dark_url = body.logo_dark_url
+    await _audit(session, auth, "branding.updated",
+                 {"brand_name": body.brand_name, "tokens": list(tokens)})
+    return {"ok": True}
+
+
+# ── users & roles ───────────────────────────────────────────────────────
+
+
+@router.get("/users")
+async def list_users(auth: Auth, session: TenantSession):
+    rows = (
+        await session.execute(
+            select(Membership, User)
+            .join(User, User.id == Membership.user_id)
+            .where(Membership.tenant_id == auth.tenant_id)
+            .order_by(User.created_at)
+        )
+    ).all()
+    return {
+        "items": [
+            {
+                "user_id": str(u.id),
+                "email": u.email,
+                "display_name": u.display_name,
+                "role": m.role,
+                "is_active": u.is_active,
+                "created_at": u.created_at.isoformat(),
+            }
+            for m, u in rows
+        ]
+    }
+
+
+class RoleUpdate(BaseModel):
+    role: str
+
+
+@router.put("/users/{user_id}/role")
+async def set_role(user_id: uuid.UUID, body: RoleUpdate, auth: Auth, session: TenantSession):
+    if body.role not in ROLES:
+        raise HTTPException(422, f"role must be one of {ROLES}")
+    if user_id == auth.user_id:
+        raise HTTPException(422, "you cannot change your own role")
+    membership = await session.get(Membership, (auth.tenant_id, user_id))
+    if membership is None:
+        raise HTTPException(404, "no membership for that user in this tenant")
+    old = membership.role
+    membership.role = body.role
+    await _audit(session, auth, "user.role_changed",
+                 {"user_id": str(user_id), "from": old, "to": body.role})
+    return {"ok": True}
+
+
+# ── LLM engine config ───────────────────────────────────────────────────
+
+
+class LLMConfigIn(BaseModel):
+    llm_provider: str
+    deep_think_llm: str = Field(max_length=80)
+    quick_think_llm: str = Field(max_length=80)
+    max_debate_rounds: int = Field(ge=1, le=3)
+    monthly_spend_cap_usd: float | None = Field(default=None, ge=0)
+
+
+@router.get("/llm-config")
+async def get_llm_config(auth: Auth, session: TenantSession):
+    cfg = await session.get(TenantLLMConfig, auth.tenant_id)
+    if cfg is None:
+        cfg = TenantLLMConfig(tenant_id=auth.tenant_id)  # defaults
+        session.add(cfg)
+        await session.flush()
+    return {
+        "llm_provider": cfg.llm_provider,
+        "deep_think_llm": cfg.deep_think_llm,
+        "quick_think_llm": cfg.quick_think_llm,
+        "max_debate_rounds": cfg.max_debate_rounds,
+        "monthly_spend_cap_usd": (
+            float(cfg.monthly_spend_cap_usd)
+            if cfg.monthly_spend_cap_usd is not None else None
+        ),
+        "providers": KNOWN_LLM_PROVIDERS,
+    }
+
+
+@router.put("/llm-config")
+async def put_llm_config(body: LLMConfigIn, auth: Auth, session: TenantSession):
+    if body.llm_provider not in KNOWN_LLM_PROVIDERS:
+        raise HTTPException(422, f"provider must be one of {KNOWN_LLM_PROVIDERS}")
+    cfg = await session.get(TenantLLMConfig, auth.tenant_id)
+    if cfg is None:
+        cfg = TenantLLMConfig(tenant_id=auth.tenant_id)
+        session.add(cfg)
+    for key in ("llm_provider", "deep_think_llm", "quick_think_llm",
+                "max_debate_rounds", "monthly_spend_cap_usd"):
+        setattr(cfg, key, getattr(body, key))
+    await _audit(session, auth, "llm_config.updated", body.model_dump())
+    return {"ok": True}
+
+
+# ── provider keys (write-only, encrypted at rest) ───────────────────────
+
+
+class ProviderKeyIn(BaseModel):
+    provider: str
+    key: str = Field(min_length=4, max_length=500)
+
+
+@router.get("/provider-keys")
+async def list_provider_keys(auth: Auth, session: TenantSession):
+    rows = (
+        (await session.execute(
+            select(TenantProviderKey).order_by(TenantProviderKey.provider)
+        )).scalars().all()
+    )
+    return {
+        "items": [
+            {
+                "provider": r.provider,
+                "key_last4": r.key_last4,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.put("/provider-keys")
+async def put_provider_key(body: ProviderKeyIn, auth: Auth, session: TenantSession):
+    if body.provider not in KNOWN_PROVIDERS:
+        raise HTTPException(422, f"provider must be one of {KNOWN_PROVIDERS}")
+    existing = (
+        await session.execute(
+            select(TenantProviderKey).where(TenantProviderKey.provider == body.provider)
+        )
+    ).scalar_one_or_none()
+    encrypted = encrypt_secret(body.key)
+    if existing:
+        existing.encrypted_key = encrypted
+        existing.key_last4 = body.key[-4:]
+    else:
+        session.add(
+            TenantProviderKey(
+                tenant_id=auth.tenant_id,
+                provider=body.provider,
+                encrypted_key=encrypted,
+                key_last4=body.key[-4:],
+            )
+        )
+    await _audit(session, auth, "provider_key.set", {"provider": body.provider})
+    return {"ok": True, "key_last4": body.key[-4:]}
+
+
+@router.delete("/provider-keys/{provider}", status_code=204)
+async def delete_provider_key(provider: str, auth: Auth, session: TenantSession):
+    row = (
+        await session.execute(
+            select(TenantProviderKey).where(TenantProviderKey.provider == provider)
+        )
+    ).scalar_one_or_none()
+    if row:
+        await session.delete(row)
+        await _audit(session, auth, "provider_key.deleted", {"provider": provider})
+
+
+# ── notification templates ─────────────────────────────────────────────
+
+TEMPLATE_VARS = {"ticker", "rating", "action", "confidence", "brand_name"}
+
+
+class TemplateIn(BaseModel):
+    notif_type: str
+    title_tmpl: str = Field(max_length=300)
+    body_tmpl: str = Field(max_length=2000)
+
+
+def _validate_template(tmpl: str) -> None:
+    import string
+
+    for _, field, _, _ in string.Formatter().parse(tmpl):
+        if field is not None and field not in TEMPLATE_VARS:
+            raise HTTPException(
+                422,
+                f"unknown template variable {{{field}}} — allowed: "
+                + ", ".join(sorted(TEMPLATE_VARS)),
+            )
+
+
+@router.get("/templates")
+async def list_templates(auth: Auth, session: TenantSession):
+    rows = (
+        (await session.execute(select(NotificationTemplate))).scalars().all()
+    )
+    overrides = {r.notif_type: r for r in rows}
+    return {
+        "items": [
+            {
+                "notif_type": t,
+                "title_tmpl": overrides[t].title_tmpl if t in overrides else None,
+                "body_tmpl": overrides[t].body_tmpl if t in overrides else None,
+                "customized": t in overrides,
+            }
+            for t in NOTIF_TYPES
+        ],
+        "variables": sorted(TEMPLATE_VARS),
+    }
+
+
+@router.put("/templates")
+async def put_template(body: TemplateIn, auth: Auth, session: TenantSession):
+    if body.notif_type not in NOTIF_TYPES:
+        raise HTTPException(422, f"notif_type must be one of {NOTIF_TYPES}")
+    _validate_template(body.title_tmpl)
+    _validate_template(body.body_tmpl)
+    row = await session.get(NotificationTemplate, (auth.tenant_id, body.notif_type))
+    if row:
+        row.title_tmpl, row.body_tmpl = body.title_tmpl, body.body_tmpl
+        row.updated_by = auth.user_id
+    else:
+        session.add(
+            NotificationTemplate(
+                tenant_id=auth.tenant_id,
+                notif_type=body.notif_type,
+                title_tmpl=body.title_tmpl,
+                body_tmpl=body.body_tmpl,
+                updated_by=auth.user_id,
+            )
+        )
+    await _audit(session, auth, "template.updated", {"notif_type": body.notif_type})
+    return {"ok": True}
+
+
+@router.delete("/templates/{notif_type}", status_code=204)
+async def reset_template(notif_type: str, auth: Auth, session: TenantSession):
+    row = await session.get(NotificationTemplate, (auth.tenant_id, notif_type))
+    if row:
+        await session.delete(row)
+        await _audit(session, auth, "template.reset", {"notif_type": notif_type})
+
+
+# ── usage (basic until Phase 7 lands) ───────────────────────────────────
+
+
+@router.get("/usage")
+async def usage(auth: Auth, session: TenantSession):
+    since = date.today() - timedelta(days=30)
+    per_day = (
+        await session.execute(
+            select(
+                func.date_trunc("day", Analysis.created_at).label("day"),
+                func.count().label("runs"),
+            )
+            .where(Analysis.created_at >= since)
+            .group_by("day")
+            .order_by("day")
+        )
+    ).all()
+    by_status = (
+        await session.execute(
+            select(Analysis.status, func.count()).group_by(Analysis.status)
+        )
+    ).all()
+    total_cost = (
+        await session.execute(
+            select(
+                func.coalesce(
+                    func.sum(
+                        AnalysisEvent.payload["total_cost_usd"].as_float()
+                    ),
+                    0.0,
+                )
+            ).where(
+                AnalysisEvent.event_type == "analysis.completed",
+                AnalysisEvent.created_at >= since,
+            )
+        )
+    ).scalar_one()
+    return {
+        "per_day": [
+            {"day": d.date().isoformat(), "runs": runs} for d, runs in per_day
+        ],
+        "by_status": dict(by_status),
+        "cost_usd_30d": round(float(total_cost), 2),
+    }
+
+
+# ── audit log ───────────────────────────────────────────────────────────
+
+
+@router.get("/audit-log")
+async def audit_log(auth: Auth, session: TenantSession, limit: int = 100):
+    rows = (
+        (await session.execute(
+            select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 500))
+        )).scalars().all()
+    )
+    return {
+        "items": [
+            {
+                "id": r.id,
+                "actor_user_id": str(r.actor_user_id),
+                "action": r.action,
+                "target": r.target,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+    }

@@ -89,7 +89,7 @@ async def get_candles(redis, ticker: str) -> dict:
     if key:
         try:
             candles = await _alpha_vantage_candles(ticker, key)
-        except httpx.HTTPError:
+        except Exception:  # noqa: BLE001 — any provider hiccup falls back to stub
             candles = None
     payload = (
         {"source": "alpha_vantage", "candles": candles}

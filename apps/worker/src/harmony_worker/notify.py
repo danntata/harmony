@@ -23,10 +23,18 @@ from harmony_core.models import (
     Notification,
     NotificationPreference,
     NotificationSettings,
+    NotificationTemplate,
     PushSubscription,
     TenantSettings,
     User,
 )
+
+
+class _SafeVars(dict):
+    """format_map that leaves unknown {vars} literal instead of raising."""
+
+    def __missing__(self, key: str) -> str:
+        return "{" + key + "}"
 
 log = logging.getLogger("harmony.notify")
 
@@ -158,6 +166,7 @@ async def dispatch(
     title: str,
     body: str,
     data: dict,
+    template_vars: dict | None = None,
 ) -> None:
     """Route one notification through all channels. Never raises."""
     try:
@@ -168,6 +177,15 @@ async def dispatch(
             settings = await session.get(NotificationSettings, user_id)
             tenant_settings = await session.get(TenantSettings, tenant_id)
             brand = tenant_settings.brand_name if tenant_settings else "Harmony Capital"
+
+            # Tenant template override (admin panel); default copy otherwise.
+            template = await session.get(
+                NotificationTemplate, (tenant_id, notif_type)
+            )
+            if template:
+                tvars = _SafeVars(brand_name=brand, **(template_vars or {}))
+                title = template.title_tmpl.format_map(tvars)
+                body = template.body_tmpl.format_map(tvars)
 
             # Daily cap (Redis, resets with key TTL)
             cap_key = f"notifcap:{user_id}"

@@ -127,13 +127,18 @@ async def _dispatch_watchlist_signals(
             )
         ).scalars().all()
     action = str(decision.get("action", "")).replace("_", " ").upper()
+    confidence = round(float(decision.get("confidence", 0)) * 100)
     for user_id in set(watchers):
         await dispatch(
             ctx, _tenant_session, tenant_id, user_id,
             "signal",
             f"New {action} signal on {ticker}",
-            f"Rated {rating}/5 with {round(float(decision.get('confidence', 0)) * 100)}% confidence — on your watchlist.",
+            f"Rated {rating}/5 with {confidence}% confidence — on your watchlist.",
             {"path": f"/research/{ticker}", "analysis_id": str(analysis_id)},
+            template_vars={
+                "ticker": ticker, "rating": rating,
+                "action": action, "confidence": confidence,
+            },
         )
 
 
@@ -146,8 +151,25 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             log.warning("analysis %s not found for tenant %s, skipping", analysis_id, tenant_id)
             return
         ticker, trade_date = analysis.ticker, analysis.trade_date
-        run_config = analysis.config_snapshot or {}
         owner_id = analysis.user_id
+        # Tenant admin config first; the user's per-run snapshot (allowlisted
+        # at the API) wins where both set a key (e.g. debate rounds).
+        from harmony_core.models import TenantLLMConfig
+
+        tenant_cfg = await session.get(TenantLLMConfig, tid)
+        run_config = {
+            **(
+                {
+                    "llm_provider": tenant_cfg.llm_provider,
+                    "deep_think_llm": tenant_cfg.deep_think_llm,
+                    "quick_think_llm": tenant_cfg.quick_think_llm,
+                    "max_debate_rounds": tenant_cfg.max_debate_rounds,
+                }
+                if tenant_cfg
+                else {}
+            ),
+            **(analysis.config_snapshot or {}),
+        }
 
     await _set_status(ctx, tid, aid, status="running", started_at=utcnow())
     started = time.monotonic()
@@ -211,6 +233,12 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
                 f"Your {ticker} deep-dive is ready",
                 summary,
                 {"path": f"/research/{ticker}", "analysis_id": analysis_id},
+                template_vars={
+                    "ticker": ticker,
+                    "rating": rating or "",
+                    "action": action,
+                    "confidence": round(float(decision.get("confidence", 0)) * 100),
+                },
             )
     except Exception as exc:  # noqa: BLE001 — the failure must reach the stream
         log.exception("analysis %s failed", analysis_id)

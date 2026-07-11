@@ -95,6 +95,12 @@ class RealRunner:
     ) -> AsyncIterator[EngineEvent]:
         from .runner import clean_run_config
 
+        # Trusted keys come from the tenant's admin-set LLM config (worker
+        # merges them in); the user-facing allowlist stays clean_run_config.
+        if config:
+            for key in ("llm_provider", "deep_think_llm", "quick_think_llm"):
+                if config.get(key):
+                    self.config[key] = config[key]
         self.config.update(clean_run_config(config))
         ta = await asyncio.to_thread(self._build_graph)
 

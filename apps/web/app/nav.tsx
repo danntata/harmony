@@ -1,13 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { clearToken, getToken } from "../lib/auth";
+import { authFetch, clearToken, getToken } from "../lib/auth";
 
 export default function AuthNav() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
-    setSignedIn(Boolean(getToken()));
+    const has = Boolean(getToken());
+    setSignedIn(has);
+    if (has) {
+      authFetch("/v1/auth/me")
+        .then((r) => r.json())
+        .then((me) => setIsAdmin(["admin", "super_admin"].includes(me.role)))
+        .catch(() => {});
+    }
   }, []);
 
   if (signedIn === null) return <span className="ml-auto" />;
@@ -25,6 +33,11 @@ export default function AuthNav() {
           <a href="/portfolio" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Portfolio
           </a>
+          {isAdmin && (
+            <a href="/admin" className="hover:underline" style={{ color: "var(--gold)" }}>
+              Admin
+            </a>
+          )}
         </>
       )}
       {signedIn ? (

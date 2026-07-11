@@ -23,7 +23,7 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 - [x] Stub engine streaming full event taxonomy over SSE with Postgres replay
 - [x] Command Center page rendering live stream in frost-glass tokens
 - [x] Initial git commit (split from commit+push per rule 6)
-- [!] Push to remote — origin set to https://github.com/danntata/harmony.git (2026-07-11). *(BLOCKED: no git credentials on this machine — run `gh auth login` or configure a credential helper, then `git push -u origin main`.)*
+- [x] Push to remote — https://github.com/danntata/harmony.git. *(pushed 2026-07-11 after gh auth; merged GitHub's auto-init commit keeping project README)*
 
 ---
 
@@ -105,7 +105,7 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ## Phase 7 — Analytics & observability
 
-**Context:** [parallel-ok] with Phase 6 — different files, no schema collisions.
+**Context:** [parallel-ok] with Phase 6 — different files, no schema collisions. **DEFERRED by user (2026-07-11): schedule after the launch-critical phases; most tasks also need external accounts (Sentry/PostHog/Langfuse).** Exception already shipped elsewhere: per-tenant spend-cap groundwork lands with the admin panel's LLM config.
 
 - [ ] Sentry: web + api + worker, release tagging in CI, PII scrubbing (mask tickers optional, mask emails mandatory).
 - [ ] Langfuse (self-host container in compose `observability` profile): trace every real engine run — per-agent spans, tokens, cost, tenant tag. **DoD:** one real run visible as a full trace tree.
@@ -127,11 +127,13 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ## Phase 9 — Billing, tiers, and admin panel
 
-- [ ] Stripe: products for Free/Pro/Professional/Institutional, checkout + customer portal, webhook handler (subscription state → `tenant_subscriptions`).
-- [ ] Feature gate service (server-side, single source of truth): analyses/month quota, debate depth cap, PDF export, push channels, Strategy Lab access, seat count. Gates enforced in API, mirrored as UI locks with upgrade CTA.
-- [ ] Admin panel `/admin` (super_admin): user + membership management, tenant branding editor (live theme preview), LLM provider/model config per tenant with cost-tier presets, data-provider keys (encrypted at rest), notification template editor, usage + spend views (from Phase 7 data).
-- [ ] Audit log of all admin actions (`audit_log` table, immutable insert-only).
-- [ ] Pricing page (public, tenant-branded) with tier comparison; PostHog A/B flag scaffold on copy.
+**Context update (user, 2026-07-11): billing/tiers/pricing DEFERRED — build only the admin panel + audit log now.**
+
+- [ ] *(DEFERRED)* Stripe: products for Free/Pro/Professional/Institutional, checkout + customer portal, webhook handler (subscription state → `tenant_subscriptions`).
+- [ ] *(DEFERRED)* Feature gate service (server-side, single source of truth): analyses/month quota, debate depth cap, PDF export, push channels, Strategy Lab access, seat count. Gates enforced in API, mirrored as UI locks with upgrade CTA.
+- [x] Admin panel `/admin` (admin/super_admin): user + membership management, tenant branding editor (live theme preview), LLM provider/model config per tenant with cost-tier presets, data-provider keys (encrypted at rest), notification template editor, usage view (basic counts/cost until Phase 7 lands). *(migration 0006; tenant LLM config feeds real-engine runs; templates render into emails with variable whitelist; keys AES-GCM write-only; 6 admin integration tests)*
+- [x] Audit log of all admin actions (`audit_log` table, immutable insert-only). *(DB-grant enforced: DELETE as harmony_app → permission denied, covered by test)*
+- [ ] *(DEFERRED)* Pricing page (public, tenant-branded) with tier comparison; PostHog A/B flag scaffold on copy.
 
 ---
 

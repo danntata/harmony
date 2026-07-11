@@ -1,0 +1,504 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { authFetch, getToken } from "../../lib/auth";
+
+const TABS = ["Branding", "Users", "Engine", "Keys", "Templates", "Usage", "Audit"] as const;
+type Tab = (typeof TABS)[number];
+
+function Section({ children }: { children: React.ReactNode }) {
+  return <section className="glass flex flex-col gap-3 p-5">{children}</section>;
+}
+
+const inputCls = "glass px-3 py-1.5 text-sm outline-none";
+const btnCls = "rounded-xl px-4 py-1.5 text-sm font-semibold disabled:opacity-50";
+const btnStyle = { background: "var(--steel)", color: "var(--ground)" } as const;
+
+export default function AdminPage() {
+  const router = useRouter();
+  const [allowed, setAllowed] = useState<boolean | null>(null);
+  const [tab, setTab] = useState<Tab>("Branding");
+  const [flash, setFlash] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!getToken()) { router.push("/login"); return; }
+    authFetch("/v1/auth/me")
+      .then((r) => r.json())
+      .then((me) => setAllowed(["admin", "super_admin"].includes(me.role)))
+      .catch(() => setAllowed(false));
+  }, [router]);
+
+  function saved(msg = "Saved") {
+    setFlash(msg);
+    setTimeout(() => setFlash(null), 2000);
+  }
+
+  if (allowed === null) return <p style={{ color: "var(--ink-3)" }}>Checking access…</p>;
+  if (!allowed)
+    return (
+      <div className="glass p-8">
+        <h1 className="font-display text-xl mb-1">Admin access required</h1>
+        <p className="text-sm" style={{ color: "var(--ink-2)" }}>
+          Your account doesn't have the admin role for this workspace.
+        </p>
+      </div>
+    );
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="glass flex flex-wrap items-center gap-1 px-3 py-2">
+        <h1 className="font-display mr-3 text-xl">Admin</h1>
+        {TABS.map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            className="rounded-lg px-3 py-1 text-sm"
+            style={
+              tab === t
+                ? { background: "var(--steel)", color: "var(--ground)", fontWeight: 600 }
+                : { color: "var(--ink-2)" }
+            }
+          >
+            {t}
+          </button>
+        ))}
+        {flash && <span className="ml-auto text-xs" style={{ color: "var(--gain)" }}>{flash} ✓</span>}
+      </div>
+      {tab === "Branding" && <BrandingTab onSaved={saved} />}
+      {tab === "Users" && <UsersTab onSaved={saved} />}
+      {tab === "Engine" && <EngineTab onSaved={saved} />}
+      {tab === "Keys" && <KeysTab onSaved={saved} />}
+      {tab === "Templates" && <TemplatesTab onSaved={saved} />}
+      {tab === "Usage" && <UsageTab />}
+      {tab === "Audit" && <AuditTab />}
+    </div>
+  );
+}
+
+// ── Branding ──────────────────────────────────────────────────────────
+
+function BrandingTab({ onSaved }: { onSaved: () => void }) {
+  const [brand, setBrand] = useState("");
+  const [steel, setSteel] = useState("#4a6b8a");
+  const [gold, setGold] = useState("#b08a3e");
+
+  useEffect(() => {
+    authFetch("/v1/admin/branding").then((r) => r.json()).then((b) => {
+      setBrand(b.brand_name);
+      setSteel(b.theme_tokens["--steel"] ?? "#4a6b8a");
+      setGold(b.theme_tokens["--gold"] ?? "#b08a3e");
+    });
+  }, []);
+
+  // Live preview: paint the whole app shell before saving.
+  useEffect(() => {
+    document.documentElement.style.setProperty("--steel", steel);
+    document.documentElement.style.setProperty("--gold", gold);
+    return () => {
+      document.documentElement.style.removeProperty("--steel");
+      document.documentElement.style.removeProperty("--gold");
+    };
+  }, [steel, gold]);
+
+  async function save() {
+    await authFetch("/v1/admin/branding", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        brand_name: brand,
+        theme_tokens: { "--steel": steel, "--gold": gold },
+      }),
+    });
+    onSaved();
+  }
+
+  return (
+    <Section>
+      <h2 className="font-display text-lg font-semibold">Branding</h2>
+      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
+        Changes preview live on this page; Save applies them to every user on
+        next page load — no redeploy.
+      </p>
+      <label className="flex items-center gap-3 text-sm">
+        Brand name
+        <input value={brand} onChange={(e) => setBrand(e.target.value)} className={`${inputCls} w-64`} />
+      </label>
+      <label className="flex items-center gap-3 text-sm">
+        Primary (steel)
+        <input type="color" value={steel} onChange={(e) => setSteel(e.target.value)} aria-label="Primary color" />
+        <span className="font-mono text-xs">{steel}</span>
+      </label>
+      <label className="flex items-center gap-3 text-sm">
+        Accent (gold)
+        <input type="color" value={gold} onChange={(e) => setGold(e.target.value)} aria-label="Accent color" />
+        <span className="font-mono text-xs">{gold}</span>
+      </label>
+      <div className="glass flex items-center gap-4 p-4" style={{ borderColor: "var(--gold)" }}>
+        <span className="font-display text-lg">{brand || "Brand"}</span>
+        <span style={{ color: "var(--gold)" }}>★★★★☆</span>
+        <button type="button" className={btnCls} style={btnStyle}>Sample button</button>
+      </div>
+      <button type="button" onClick={save} className={`${btnCls} self-start`} style={btnStyle}>
+        Save branding
+      </button>
+    </Section>
+  );
+}
+
+// ── Users ─────────────────────────────────────────────────────────────
+
+type UserRow = { user_id: string; email: string; role: string; is_active: boolean };
+
+function UsersTab({ onSaved }: { onSaved: () => void }) {
+  const [users, setUsers] = useState<UserRow[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(
+    () => authFetch("/v1/admin/users").then((r) => r.json()).then((d) => setUsers(d.items)),
+    [],
+  );
+  useEffect(() => { load(); }, [load]);
+
+  async function setRole(user_id: string, role: string) {
+    setError(null);
+    const res = await authFetch(`/v1/admin/users/${user_id}/role`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      setError(typeof body.detail === "string" ? body.detail : "update failed");
+    } else onSaved();
+    load();
+  }
+
+  return (
+    <Section>
+      <h2 className="font-display text-lg font-semibold">Users & roles</h2>
+      {error && <p className="text-sm" style={{ color: "var(--loss)" }}>{error}</p>}
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-[10px] uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
+            <th className="pb-2">Email</th><th>Role</th>
+          </tr>
+        </thead>
+        <tbody>
+          {users.map((u) => (
+            <tr key={u.user_id} className="border-t" style={{ borderColor: "var(--border)" }}>
+              <td className="py-2">{u.email}</td>
+              <td>
+                <select
+                  value={u.role}
+                  onChange={(e) => setRole(u.user_id, e.target.value)}
+                  className={inputCls}
+                  aria-label={`Role for ${u.email}`}
+                >
+                  {["viewer", "member", "admin", "super_admin"].map((r) => (
+                    <option key={r} value={r}>{r}</option>
+                  ))}
+                </select>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Section>
+  );
+}
+
+// ── Engine ────────────────────────────────────────────────────────────
+
+function EngineTab({ onSaved }: { onSaved: () => void }) {
+  const [cfg, setCfg] = useState<Record<string, unknown> | null>(null);
+
+  useEffect(() => {
+    authFetch("/v1/admin/llm-config").then((r) => r.json()).then(setCfg);
+  }, []);
+
+  if (!cfg) return null;
+
+  async function save() {
+    await authFetch("/v1/admin/llm-config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        llm_provider: cfg!.llm_provider,
+        deep_think_llm: cfg!.deep_think_llm,
+        quick_think_llm: cfg!.quick_think_llm,
+        max_debate_rounds: Number(cfg!.max_debate_rounds),
+        monthly_spend_cap_usd: cfg!.monthly_spend_cap_usd ? Number(cfg!.monthly_spend_cap_usd) : null,
+      }),
+    });
+    onSaved();
+  }
+
+  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+    setCfg({ ...cfg, [k]: e.target.value });
+
+  return (
+    <Section>
+      <h2 className="font-display text-lg font-semibold">Engine (LLM) configuration</h2>
+      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
+        Applies to every real-engine run in this workspace. Deep-think handles the
+        debate judge and Portfolio Manager; quick-think does data summarization.
+      </p>
+      <label className="flex items-center gap-3 text-sm">
+        Provider
+        <select value={String(cfg.llm_provider)} onChange={set("llm_provider")} className={inputCls}>
+          {(cfg.providers as string[]).map((pr) => <option key={pr} value={pr}>{pr}</option>)}
+        </select>
+      </label>
+      <label className="flex items-center gap-3 text-sm">
+        Deep-think model
+        <input value={String(cfg.deep_think_llm)} onChange={set("deep_think_llm")} className={`${inputCls} w-72 font-mono`} />
+      </label>
+      <label className="flex items-center gap-3 text-sm">
+        Quick-think model
+        <input value={String(cfg.quick_think_llm)} onChange={set("quick_think_llm")} className={`${inputCls} w-72 font-mono`} />
+      </label>
+      <label className="flex items-center gap-3 text-sm">
+        Debate rounds
+        <select value={String(cfg.max_debate_rounds)} onChange={set("max_debate_rounds")} className={inputCls}>
+          {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+      <label className="flex items-center gap-3 text-sm">
+        Monthly spend cap (USD, blank = none)
+        <input type="number" min="0" value={cfg.monthly_spend_cap_usd == null ? "" : String(cfg.monthly_spend_cap_usd)}
+          onChange={(e) => setCfg({ ...cfg, monthly_spend_cap_usd: e.target.value || null })}
+          className={`${inputCls} w-28 font-mono`} />
+      </label>
+      <button type="button" onClick={save} className={`${btnCls} self-start`} style={btnStyle}>
+        Save engine config
+      </button>
+    </Section>
+  );
+}
+
+// ── Keys ──────────────────────────────────────────────────────────────
+
+function KeysTab({ onSaved }: { onSaved: () => void }) {
+  const [items, setItems] = useState<{ provider: string; key_last4: string }[]>([]);
+  const [provider, setProvider] = useState("anthropic");
+  const [key, setKey] = useState("");
+  const load = useCallback(
+    () => authFetch("/v1/admin/provider-keys").then((r) => r.json()).then((d) => setItems(d.items)),
+    [],
+  );
+  useEffect(() => { load(); }, [load]);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    await authFetch("/v1/admin/provider-keys", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, key }),
+    });
+    setKey("");
+    onSaved();
+    load();
+  }
+
+  return (
+    <Section>
+      <h2 className="font-display text-lg font-semibold">Provider keys</h2>
+      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
+        Encrypted at rest (AES-GCM). Write-only — values are never shown again.
+      </p>
+      <form onSubmit={save} className="flex flex-wrap items-center gap-2">
+        <select value={provider} onChange={(e) => setProvider(e.target.value)} className={inputCls} aria-label="Provider">
+          {["anthropic", "openai", "google", "deepseek", "openrouter", "ollama",
+            "alpha_vantage", "polygon", "finnhub"].map((pr) => (
+            <option key={pr} value={pr}>{pr}</option>
+          ))}
+        </select>
+        <input required type="password" value={key} onChange={(e) => setKey(e.target.value)}
+          placeholder="Paste key" className={`${inputCls} w-72 font-mono`} aria-label="API key" />
+        <button type="submit" className={btnCls} style={btnStyle}>Store key</button>
+      </form>
+      <ul className="flex flex-col gap-1 text-sm">
+        {items.map((k) => (
+          <li key={k.provider} className="flex items-center gap-3">
+            <span className="font-mono">{k.provider}</span>
+            <span style={{ color: "var(--ink-3)" }}>••••{k.key_last4}</span>
+            <button
+              type="button"
+              onClick={async () => {
+                await authFetch(`/v1/admin/provider-keys/${k.provider}`, { method: "DELETE" });
+                load();
+              }}
+              className="text-xs underline"
+              style={{ color: "var(--ink-3)" }}
+            >
+              remove
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+// ── Templates ─────────────────────────────────────────────────────────
+
+type Template = { notif_type: string; title_tmpl: string | null; body_tmpl: string | null; customized: boolean };
+
+function TemplatesTab({ onSaved }: { onSaved: () => void }) {
+  const [items, setItems] = useState<Template[]>([]);
+  const [variables, setVariables] = useState<string[]>([]);
+  const [editing, setEditing] = useState<{ notif_type: string; title: string; body: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(
+    () => authFetch("/v1/admin/templates").then((r) => r.json()).then((d) => {
+      setItems(d.items); setVariables(d.variables);
+    }),
+    [],
+  );
+  useEffect(() => { load(); }, [load]);
+
+  async function save() {
+    if (!editing) return;
+    setError(null);
+    const res = await authFetch("/v1/admin/templates", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        notif_type: editing.notif_type,
+        title_tmpl: editing.title,
+        body_tmpl: editing.body,
+      }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      setError(typeof body.detail === "string" ? body.detail : "invalid template");
+      return;
+    }
+    setEditing(null);
+    onSaved();
+    load();
+  }
+
+  return (
+    <Section>
+      <h2 className="font-display text-lg font-semibold">Notification templates</h2>
+      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
+        Variables: {variables.map((v) => `{${v}}`).join(" ")} · the research-not-advice
+        footer is always appended and cannot be removed.
+      </p>
+      {items.map((t) => (
+        <div key={t.notif_type} className="border-t pt-2" style={{ borderColor: "var(--border)" }}>
+          <div className="flex items-center gap-3 text-sm">
+            <span className="font-mono">{t.notif_type}</span>
+            <span className="text-xs" style={{ color: t.customized ? "var(--gold)" : "var(--ink-3)" }}>
+              {t.customized ? "customized" : "platform default"}
+            </span>
+            <button
+              type="button"
+              className="ml-auto text-xs underline"
+              style={{ color: "var(--steel)" }}
+              onClick={() =>
+                setEditing({
+                  notif_type: t.notif_type,
+                  title: t.title_tmpl ?? "Your {ticker} deep-dive is ready",
+                  body: t.body_tmpl ?? "Portfolio Manager rating: {action} ({rating}/5)",
+                })
+              }
+            >
+              edit
+            </button>
+            {t.customized && (
+              <button
+                type="button"
+                className="text-xs underline"
+                style={{ color: "var(--ink-3)" }}
+                onClick={async () => {
+                  await authFetch(`/v1/admin/templates/${t.notif_type}`, { method: "DELETE" });
+                  onSaved(); load();
+                }}
+              >
+                reset
+              </button>
+            )}
+          </div>
+          {editing?.notif_type === t.notif_type && (
+            <div className="mt-2 flex flex-col gap-2">
+              <input value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                className={inputCls} aria-label="Title template" />
+              <textarea value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })}
+                className={`${inputCls} h-20`} aria-label="Body template" />
+              {error && <p className="text-xs" style={{ color: "var(--loss)" }}>{error}</p>}
+              <span className="flex gap-2">
+                <button type="button" onClick={save} className={btnCls} style={btnStyle}>Save</button>
+                <button type="button" onClick={() => setEditing(null)} className="text-xs underline" style={{ color: "var(--ink-3)" }}>
+                  cancel
+                </button>
+              </span>
+            </div>
+          )}
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+// ── Usage & Audit ─────────────────────────────────────────────────────
+
+function UsageTab() {
+  const [usage, setUsage] = useState<{
+    per_day: { day: string; runs: number }[];
+    by_status: Record<string, number>;
+    cost_usd_30d: number;
+  } | null>(null);
+  useEffect(() => {
+    authFetch("/v1/admin/usage").then((r) => r.json()).then(setUsage);
+  }, []);
+  if (!usage) return null;
+  const max = Math.max(1, ...usage.per_day.map((d) => d.runs));
+  return (
+    <Section>
+      <h2 className="font-display text-lg font-semibold">Usage — last 30 days</h2>
+      <div className="flex flex-wrap gap-6 text-sm">
+        {Object.entries(usage.by_status).map(([s, n]) => (
+          <span key={s}>{s}: <b className="font-mono">{n}</b></span>
+        ))}
+        <span>engine cost: <b className="font-mono">${usage.cost_usd_30d}</b></span>
+      </div>
+      <div className="flex h-24 items-end gap-1">
+        {usage.per_day.map((d) => (
+          <div key={d.day} title={`${d.day}: ${d.runs}`} className="flex-1 rounded-t"
+            style={{ height: `${(d.runs / max) * 100}%`, background: "var(--steel)", minWidth: 3 }} />
+        ))}
+      </div>
+      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
+        Full cost/latency analytics arrive with the observability phase (Langfuse).
+      </p>
+    </Section>
+  );
+}
+
+function AuditTab() {
+  const [items, setItems] = useState<{ id: number; action: string; target: Record<string, unknown>; created_at: string }[]>([]);
+  useEffect(() => {
+    authFetch("/v1/admin/audit-log").then((r) => r.json()).then((d) => setItems(d.items));
+  }, []);
+  return (
+    <Section>
+      <h2 className="font-display text-lg font-semibold">Audit log</h2>
+      <ul className="flex flex-col gap-1 text-xs">
+        {items.map((a) => (
+          <li key={a.id} className="flex gap-3">
+            <span className="font-mono" style={{ color: "var(--ink-3)" }}>
+              {new Date(a.created_at).toLocaleString()}
+            </span>
+            <span className="font-semibold">{a.action}</span>
+            <span style={{ color: "var(--ink-2)" }}>{JSON.stringify(a.target)}</span>
+          </li>
+        ))}
+        {items.length === 0 && <li style={{ color: "var(--ink-3)" }}>No admin actions recorded yet.</li>}
+      </ul>
+    </Section>
+  );
+}
