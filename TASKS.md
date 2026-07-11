@@ -71,12 +71,12 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 **Context:** the centerpiece. Phase 0 shipped the plumbing view; make it the "watch your hedge fund work" experience.
 
-- [ ] Agent pipeline visualization: five stages as nodes (Analysts → Debate → Trader → Risk → PM), live state (pending/active/done), animated with Framer Motion, reduced-motion respected.
-- [ ] Debate view: bull vs bear transcript, round-by-round, side-by-side columns with stance color coding.
-- [ ] Decision panel: five-tier rating dial, confidence, proposal details, risk team verdict.
-- [ ] Run history + re-run with different depth (`max_debate_rounds`) from the UI.
-- [ ] Live cost ticker during a run (from Phase 1 cost events).
-- [ ] Mobile layout pass for the Command Center (single-column timeline).
+- [x] Agent pipeline visualization: five stages as nodes (Analysts → Debate → Trader → Risk → PM), live state (pending/active/done), animated with Framer Motion, reduced-motion respected. *(useReducedMotion gates all animation)*
+- [x] Debate view: bull vs bear transcript, round-by-round, side-by-side columns with stance color coding. *(verified in browser)*
+- [x] Decision panel: five-tier rating dial, confidence, proposal details, risk team verdict. *(SVG confidence dial; trader proposal + risk verdict strips)*
+- [x] Run history + re-run with different depth (`max_debate_rounds`) from the UI. *(per-run config_snapshot, allowlisted 1-3, verified: rounds=1 run produced exactly one debate round)*
+- [x] Live cost ticker during a run (from Phase 1 cost events). *(sums agent.completed cost_usd live; stub costs today, real costs when Phase 1 unblocks)*
+- [x] Mobile layout pass for the Command Center (single-column timeline). *(verified at 454px: lanes, debate, decision all stack)*
 
 ---
 

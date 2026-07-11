@@ -24,9 +24,10 @@ from .auth import hash_password
 ADMIN_EMAIL = os.environ.get("SEED_ADMIN_EMAIL", "admin@harmonycapital.dev")
 ADMIN_PASSWORD = os.environ.get("SEED_ADMIN_PASSWORD", "harmony-admin-1")
 
+# Only mode-agnostic brand accents: :root-injected tokens override BOTH light
+# and dark palettes, so ground/ink stay with the prefers-color-scheme defaults
+# until per-mode tenant tokens land (docs/04 §4.4 mode: {light, dark}).
 DEFAULT_THEME = {
-    "--ground": "#f7f6f1",
-    "--ink": "#16283f",
     "--steel": "#4a6b8a",
     "--gold": "#b08a3e",
 }

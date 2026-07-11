@@ -90,7 +90,12 @@ class RealRunner:
 
         return TradingAgentsGraph(config=self.config)
 
-    async def run(self, ticker: str, trade_date: str) -> AsyncIterator[EngineEvent]:
+    async def run(
+        self, ticker: str, trade_date: str, config: dict | None = None
+    ) -> AsyncIterator[EngineEvent]:
+        from .runner import clean_run_config
+
+        self.config.update(clean_run_config(config))
         ta = await asyncio.to_thread(self._build_graph)
 
         yield EngineEvent(

@@ -109,6 +109,7 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             log.warning("analysis %s not found for tenant %s, skipping", analysis_id, tenant_id)
             return
         ticker, trade_date = analysis.ticker, analysis.trade_date
+        run_config = analysis.config_snapshot or {}
 
     await _set_status(ctx, tid, aid, status="running", started_at=utcnow())
     started = time.monotonic()
@@ -118,7 +119,7 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
     report = ReportBuilder()
     try:
         runner = get_runner()
-        async for ev in runner.run(ticker, trade_date.isoformat()):
+        async for ev in runner.run(ticker, trade_date.isoformat(), config=run_config):
             seq += 1
             await _emit(ctx, tid, aid, seq, ev.event, ev.data)
             report.take(ev.event, ev.data)

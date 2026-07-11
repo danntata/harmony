@@ -9,7 +9,21 @@ from .outputs import PMDecision, ResearchVerdict, TradeProposal
 
 
 class Runner(Protocol):
-    def run(self, ticker: str, trade_date: str) -> AsyncIterator[EngineEvent]: ...
+    def run(
+        self, ticker: str, trade_date: str, config: dict | None = None
+    ) -> AsyncIterator[EngineEvent]: ...
+
+
+# Per-request overrides accepted from the API (validated allowlist; everything
+# else stays env/tenant configuration).
+ALLOWED_RUN_CONFIG = {"max_debate_rounds"}
+
+
+def clean_run_config(config: dict | None) -> dict:
+    cleaned = {}
+    if config and isinstance(config.get("max_debate_rounds"), int):
+        cleaned["max_debate_rounds"] = max(1, min(3, config["max_debate_rounds"]))
+    return cleaned
 
 
 def get_runner(mode: str | None = None) -> Runner:
@@ -68,7 +82,11 @@ class StubRunner:
         if self.speed:
             await asyncio.sleep(self.speed * factor)
 
-    async def run(self, ticker: str, trade_date: str) -> AsyncIterator[EngineEvent]:
+    async def run(
+        self, ticker: str, trade_date: str, config: dict | None = None
+    ) -> AsyncIterator[EngineEvent]:
+        overrides = clean_run_config(config)
+        rounds = overrides.get("max_debate_rounds", 2)
         rng = random.Random(f"{ticker}:{trade_date}")
         price = round(rng.uniform(20, 500), 2)
         bullish = rng.random() > 0.35
@@ -80,7 +98,7 @@ class StubRunner:
                     "provider": "stub",
                     "deep_think_llm": "stub-deep",
                     "quick_think_llm": "stub-quick",
-                    "max_debate_rounds": 2,
+                    "max_debate_rounds": rounds,
                 }
             },
         )
@@ -106,13 +124,13 @@ class StubRunner:
         # ── Researcher debate
         for side in ("bull", "bear"):
             yield EngineEvent(event="agent.started", data={"agent": side, "team": "researcher"})
-        for rnd in (1, 2):
+        for rnd in range(1, rounds + 1):
             await self._beat(1.5)
             yield EngineEvent(
                 event="debate.round",
                 data={
                     "round": rnd,
-                    "of": 2,
+                    "of": rounds,
                     "bull_summary": f"{ticker} margins keep expanding; backlog visibility extends four quarters (round {rnd}).",
                     "bear_summary": f"Consensus already prices flawless execution for {ticker}; multiple compression risk (round {rnd}).",
                 },

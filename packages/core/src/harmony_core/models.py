@@ -104,6 +104,7 @@ class Analysis(Base):
     trade_date: Mapped[date] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="queued")
     current_node: Mapped[str | None] = mapped_column(String(50), default=None)
+    config_snapshot: Mapped[dict] = mapped_column(JSONB, default=dict)
     error: Mapped[str | None] = mapped_column(Text, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(

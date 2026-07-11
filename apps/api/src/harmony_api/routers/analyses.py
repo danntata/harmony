@@ -18,6 +18,7 @@ router = APIRouter(tags=["analyses"])
 class CreateAnalysis(BaseModel):
     ticker: str = Field(min_length=1, max_length=20)
     trade_date: date | None = None
+    max_debate_rounds: int | None = Field(default=None, ge=1, le=3)
 
 
 def _serialize(a: Analysis) -> dict:
@@ -27,6 +28,7 @@ def _serialize(a: Analysis) -> dict:
         "trade_date": a.trade_date.isoformat(),
         "status": a.status,
         "current_node": a.current_node,
+        "config_snapshot": a.config_snapshot,
         "error": a.error,
         "created_at": a.created_at.isoformat(),
         "started_at": a.started_at.isoformat() if a.started_at else None,
@@ -46,6 +48,11 @@ async def create_analysis(
         user_id=auth.user_id,
         ticker=body.ticker.upper().strip(),
         trade_date=body.trade_date or date.today(),
+        config_snapshot=(
+            {"max_debate_rounds": body.max_debate_rounds}
+            if body.max_debate_rounds
+            else {}
+        ),
     )
     session.add(analysis)
     await session.flush()

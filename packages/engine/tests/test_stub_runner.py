@@ -45,6 +45,32 @@ def test_exactly_one_valid_final_decision():
     PMDecision.model_validate(data)  # raises if the shape drifts
 
 
+def test_debate_rounds_configurable():
+    async def go():
+        return [
+            e
+            async for e in StubRunner(speed=0).run(
+                "NVDA", "2026-07-10", config={"max_debate_rounds": 1}
+            )
+        ]
+
+    events = asyncio.run(go())
+    rounds = [e.data["round"] for e in events if e.event == "debate.round"]
+    assert rounds == [1]
+    started = next(e for e in events if e.event == "analysis.started")
+    assert started.data["config"]["max_debate_rounds"] == 1
+
+
+def test_run_config_allowlist_clamps():
+    from harmony_engine.runner import clean_run_config
+
+    assert clean_run_config(None) == {}
+    assert clean_run_config({"max_debate_rounds": 9}) == {"max_debate_rounds": 3}
+    assert clean_run_config({"llm_provider": "evil", "max_debate_rounds": 2}) == {
+        "max_debate_rounds": 2
+    }
+
+
 def test_deterministic_per_ticker_and_date():
     a = [(e.event, e.data) for e in _collect()]
     b = [(e.event, e.data) for e in _collect()]
