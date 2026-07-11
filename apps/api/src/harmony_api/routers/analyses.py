@@ -8,6 +8,8 @@ from sqlalchemy import select
 
 from harmony_core.models import Analysis
 
+from ..deps import Auth, TenantSession
+from ..rate_limit import check_tenant_concurrency, check_user_daily_limit
 from ..sse import event_stream
 
 router = APIRouter(tags=["analyses"])
@@ -33,50 +35,57 @@ def _serialize(a: Analysis) -> dict:
 
 
 @router.post("/analyses", status_code=202)
-async def create_analysis(body: CreateAnalysis, request: Request):
+async def create_analysis(
+    body: CreateAnalysis, request: Request, auth: Auth, session: TenantSession
+):
+    await check_user_daily_limit(request.app.state.redis, auth.user_id)
+    await check_tenant_concurrency(session, auth.tenant_id)
+
     analysis = Analysis(
+        tenant_id=auth.tenant_id,
+        user_id=auth.user_id,
         ticker=body.ticker.upper().strip(),
         trade_date=body.trade_date or date.today(),
     )
-    async with request.app.state.db() as session:
-        session.add(analysis)
-        await session.commit()
-    await request.app.state.arq.enqueue_job("run_analysis", str(analysis.id))
+    session.add(analysis)
+    await session.flush()
+    await request.app.state.arq.enqueue_job(
+        "run_analysis", str(analysis.id), str(auth.tenant_id)
+    )
     return {"id": str(analysis.id), "status": "queued", "ticker": analysis.ticker}
 
 
 @router.get("/analyses")
-async def list_analyses(request: Request, limit: int = 50):
-    async with request.app.state.db() as session:
-        rows = (
-            (
-                await session.execute(
-                    select(Analysis).order_by(Analysis.created_at.desc()).limit(min(limit, 200))
-                )
+async def list_analyses(session: TenantSession, limit: int = 50):
+    rows = (
+        (
+            await session.execute(
+                select(Analysis).order_by(Analysis.created_at.desc()).limit(min(limit, 200))
             )
-            .scalars()
-            .all()
         )
+        .scalars()
+        .all()
+    )
     return {"items": [_serialize(a) for a in rows]}
 
 
 @router.get("/analyses/{analysis_id}")
-async def get_analysis(analysis_id: uuid.UUID, request: Request):
-    async with request.app.state.db() as session:
-        analysis = await session.get(Analysis, analysis_id)
+async def get_analysis(analysis_id: uuid.UUID, session: TenantSession):
+    analysis = await session.get(Analysis, analysis_id)
     if analysis is None:
         raise HTTPException(404, "analysis not found")
     return _serialize(analysis)
 
 
 @router.get("/analyses/{analysis_id}/events")
-async def stream_analysis_events(analysis_id: uuid.UUID, request: Request):
-    async with request.app.state.db() as session:
-        if await session.get(Analysis, analysis_id) is None:
-            raise HTTPException(404, "analysis not found")
+async def stream_analysis_events(
+    analysis_id: uuid.UUID, request: Request, auth: Auth, session: TenantSession
+):
+    if await session.get(Analysis, analysis_id) is None:
+        raise HTTPException(404, "analysis not found")
     last_event_id = int(request.headers.get("last-event-id") or 0)
     return StreamingResponse(
-        event_stream(request.app, analysis_id, last_event_id),
+        event_stream(request.app, auth.tenant_id, analysis_id, last_event_id),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

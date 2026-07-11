@@ -1,12 +1,13 @@
 """SSE stream with Postgres-backed replay + Redis live tail (docs/03 §3.3).
 
 Order of operations matters: subscribe to Redis *before* the DB replay so no
-event falls in the gap; duplicates are dropped by seq.
+event falls in the gap; duplicates are dropped by seq. The replay session sets
+the tenant GUC itself — analysis_events is under forced RLS.
 """
 
 import json
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from harmony_core.db import TERMINAL_EVENTS, channel_for
 from harmony_core.models import AnalysisEvent
@@ -18,13 +19,17 @@ def format_sse(seq: int, event: str, data: dict) -> str:
     return f"id: {seq}\nevent: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
-async def event_stream(app, analysis_id, last_event_id: int):
+async def event_stream(app, tenant_id, analysis_id, last_event_id: int):
     pubsub = app.state.redis.pubsub()
     await pubsub.subscribe(channel_for(analysis_id))
     try:
         seen = last_event_id
 
         async with app.state.db() as session:
+            await session.execute(
+                text("SELECT set_config('app.tenant_id', :tid, true)"),
+                {"tid": str(tenant_id)},
+            )
             rows = (
                 (
                     await session.execute(

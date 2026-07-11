@@ -5,7 +5,10 @@ WORKDIR /srv
 COPY packages/core/ packages/core/
 COPY packages/engine/ packages/engine/
 COPY apps/api/ apps/api/
+COPY infra/migrations/ infra/migrations/
 RUN uv pip install --system --no-cache ./packages/core ./packages/engine ./apps/api
 
 EXPOSE 8000
-CMD ["uvicorn", "harmony_api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Apply schema, then serve. Alembic is idempotent; concurrent replicas race on
+# the version table harmlessly (advisory lock added when replicas > 1 matters).
+CMD ["sh", "-c", "alembic -c infra/migrations/alembic.ini upgrade head && exec uvicorn harmony_api.main:app --host 0.0.0.0 --port 8000"]

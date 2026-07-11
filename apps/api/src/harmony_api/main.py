@@ -8,17 +8,16 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from harmony_core.db import make_engine, make_session_factory
-from harmony_core.models import Base
 
-from .routers import analyses
+from .routers import analyses, auth, public
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not os.environ.get("JWT_SECRET"):
+        raise RuntimeError("JWT_SECRET is required")
+    # Schema is applied by `alembic upgrade head` in the container entrypoint.
     engine = make_engine()
-    # Scaffold-only: create tables on boot. Replaced by alembic (infra/migrations).
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
     app.state.db = make_session_factory(engine)
     app.state.redis = aioredis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     app.state.arq = await create_pool(RedisSettings.from_dsn(os.environ["REDIS_URL"]))
@@ -28,7 +27,7 @@ async def lifespan(app: FastAPI):
     await engine.dispose()
 
 
-app = FastAPI(title="Harmony API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Harmony API", version="0.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -43,4 +42,6 @@ async def healthz():
     return {"ok": True}
 
 
+app.include_router(auth.router, prefix="/v1")
+app.include_router(public.router, prefix="/v1")
 app.include_router(analyses.router, prefix="/v1")

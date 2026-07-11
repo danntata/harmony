@@ -32,7 +32,22 @@
       "Bash(.venv/bin/python -m pytest packages/engine/tests/test_real_contract.py -q)",
       "Bash(make skeleton-check *)",
       "Bash(git add *)",
-      "Bash(git commit -q -m 'phase-1: astream_events bridge with node contract tests \\(real-run DoD pending keys\\) *)"
+      "Bash(git commit -q -m 'phase-1: astream_events bridge with node contract tests \\(real-run DoD pending keys\\) *)",
+      "Bash(python3 -c 'import json,sys; d=json.load\\(sys.stdin\\); print\\(\"anthropic:\", \"OK\" if d.get\\(\"type\"\\)==\"message\" else d.get\\(\"error\",{}\\).get\\(\"message\",\"unknown error\"\\)\\)')",
+      "Bash(python3 -c 'import json,sys; d=json.load\\(sys.stdin\\); q=d.get\\(\"Global Quote\"\\) or {}; print\\(\"alphavantage:\", \"OK price=\"+q.get\\(\"05. price\",\"?\"\\) if q else json.dumps\\(d\\)[:200]\\)')",
+      "Bash(curl -s http://localhost:8000/v1/analyses/__CMDSUB_OUTPUT__)",
+      "Bash(git commit -q -m 'phase-1: fix engine-state env vars \\(no TRADINGAGENTS_HOME upstream\\) + model config pass-through *)",
+      "Bash(.venv/bin/python -m pytest packages/engine/tests apps/api/tests -q)",
+      "Bash(echo \"UP_EXIT=$?\")",
+      "Bash(make seed *)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_tenant_isolation.py -q)",
+      "Bash(curl -s -X POST http://localhost:8000/v1/auth/login -H 'Content-Type: application/json' -d '{\"email\":\"admin@harmony.local\",\"password\":\"harmony-admin-1\"}')",
+      "Bash(curl -sf http://localhost:8000/healthz)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_tenant_isolation.py::test_cross_tenant_isolation -q)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_tenant_isolation.py::test_cross_tenant_isolation -x)",
+      "Bash(chmod +x infra/docker/postgres-init/01-app-role.sh)",
+      "Bash(break)",
+      "Bash(git commit -q -m 'phase-2: auth, tenancy with enforced RLS, runtime theming, rate limits, seed *)"
     ]
   }
 }

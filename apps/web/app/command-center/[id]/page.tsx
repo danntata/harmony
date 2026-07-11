@@ -1,9 +1,8 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { eventsUrl, getToken } from "../../../lib/auth";
 
 // Mirrors docs/03-api-design.md §3.4
 const EVENT_TYPES = [
@@ -49,13 +48,18 @@ const ACTION_LABEL: Record<string, string> = {
 
 export default function CommandCenter() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const [events, setEvents] = useState<StreamEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!id) return;
-    const es = new EventSource(`${API}/v1/analyses/${id}/events`);
+    if (!getToken()) {
+      router.push("/login");
+      return;
+    }
+    const es = new EventSource(eventsUrl(id));
     es.onopen = () => setConnected(true);
     es.onerror = () => setConnected(false);
     for (const type of EVENT_TYPES) {

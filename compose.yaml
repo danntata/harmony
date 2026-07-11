@@ -7,10 +7,12 @@ services:
       POSTGRES_DB: harmony
       POSTGRES_USER: harmony
       POSTGRES_PASSWORD: ${PG_PASSWORD:-harmony_dev}
+      PG_APP_PASSWORD: ${PG_APP_PASSWORD:-harmony_app_dev}
     ports:
       - "5432:5432" # dev convenience; remove for production
     volumes:
       - pg_data:/var/lib/postgresql/data
+      - ./infra/docker/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U harmony -d harmony"]
       interval: 5s
@@ -33,10 +35,14 @@ services:
       context: .
       dockerfile: infra/docker/api.Dockerfile
     environment: &backend_env
-      DATABASE_URL: postgresql+asyncpg://harmony:${PG_PASSWORD:-harmony_dev}@postgres:5432/harmony
+      # Runtime role is NOT a superuser — superusers bypass RLS.
+      DATABASE_URL: postgresql+asyncpg://harmony_app:${PG_APP_PASSWORD:-harmony_app_dev}@postgres:5432/harmony
+      # Owner role, used only by alembic in the api entrypoint.
+      MIGRATIONS_DATABASE_URL: postgresql+asyncpg://harmony:${PG_PASSWORD:-harmony_dev}@postgres:5432/harmony
       REDIS_URL: redis://redis:6379
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ENGINE_MODE: ${ENGINE_MODE:-stub}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me}
     ports:
       - "8000:8000"
     depends_on:
@@ -83,7 +89,10 @@ services:
       dockerfile: infra/docker/web.Dockerfile
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-        NEXT_PUBLIC_BRAND_NAME: ${NEXT_PUBLIC_BRAND_NAME:-Harmony Capital}
+    environment:
+      # Server-side (RSC) calls reach the API over the compose network at
+      # request time — this is how runtime theming avoids rebuilds.
+      API_INTERNAL_URL: http://api:8000
     ports:
       - "3000:3000"
     depends_on:

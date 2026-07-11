@@ -2,8 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-
-const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+import { authFetch, getToken } from "../lib/auth";
 
 type AnalysisRow = {
   id: string;
@@ -21,22 +20,28 @@ export default function Launcher() {
   const [recent, setRecent] = useState<AnalysisRow[]>([]);
 
   useEffect(() => {
-    fetch(`${API}/v1/analyses?limit=10`)
+    if (!getToken()) {
+      router.push("/login");
+      return;
+    }
+    authFetch(`/v1/analyses?limit=10`)
       .then((r) => r.json())
       .then((d) => setRecent(d.items ?? []))
       .catch(() => {});
-  }, []);
+  }, [router]);
 
   async function run(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`${API}/v1/analyses`, {
+      const res = await authFetch(`/v1/analyses`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ticker: ticker.trim().toUpperCase() }),
       });
+      if (res.status === 429)
+        throw new Error("Analysis limit reached — try again later.");
       if (!res.ok) throw new Error(`API responded ${res.status}`);
       const { id } = await res.json();
       router.push(`/command-center/${id}`);

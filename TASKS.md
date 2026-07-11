@@ -12,7 +12,7 @@ This file is the single source of truth for building the app to completion. It i
 6. If a task turns out to need splitting, split it in this file first, then execute.
 7. Conventions: engine imports of TradingAgents live ONLY in `packages/engine`; worker persists events before publishing; API replays from Postgres on `Last-Event-ID`; all theme values come from tenant config tokens, never hardcoded; server-side authorization on every endpoint.
 
-Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` allowed at a time).
+Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` allowed at a time) · `[!]` blocked on external input (code done where possible; unblock note inline).
 
 ---
 
@@ -31,7 +31,7 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 **Context:** `StubRunner` proves the pipeline; `real.py` currently calls `propagate()` and emits coarse per-team events. Goal: node-level fidelity from the real framework. Needs an LLM key + `ALPHA_VANTAGE_API_KEY` in `.env` to verify — ask the user for keys before starting.
 
-- [~] Bridge LangGraph `astream_events` → our event taxonomy in `packages/engine/real.py`: map each graph node (4 analysts, bull/bear debate rounds, trader, risk, portfolio_manager) to `agent.started` / `agent.delta` / `agent.completed` events with reasoning deltas. **DoD:** a real NVDA run in the Command Center shows per-agent streaming indistinguishable in shape from stub mode. *(bridge implemented against introspected node names; 3 contract tests pass against the installed framework; pre/post propagate() steps replicated so the reflection loop survives; DoD real-run verification blocked on user providing LLM + Alpha Vantage keys in .env)*
+- [!] Bridge LangGraph `astream_events` → our event taxonomy in `packages/engine/real.py`: map each graph node (4 analysts, bull/bear debate rounds, trader, risk, portfolio_manager) to `agent.started` / `agent.delta` / `agent.completed` events with reasoning deltas. **DoD:** a real NVDA run in the Command Center shows per-agent streaming indistinguishable in shape from stub mode. *(BLOCKED: Anthropic account has no API credits — bridge implemented, contract tests pass, wiring verified end-to-end incl. clean analysis.failed on the billing error, 2026-07-11. Unblock: add credits at console.anthropic.com, run one NVDA analysis, confirm per-agent streaming.)*
 - [ ] Parse structured outputs (Research Manager, Trader, Portfolio Manager) into the typed `PMDecision`/`TradeProposal` models; five-tier rating preserved. **DoD:** `decision.final` payload validates against Pydantic models on a real run.
 - [ ] Enable and wire checkpoint resume: `checkpoint_enabled` in engine config; on worker crash/restart mid-run, the job resumes from last node and the SSE stream continues (emit `analysis.resumed`). **DoD:** kill the worker mid-analysis, restart, run completes without restarting from node 1.
 - [ ] Real token/cost accounting: capture per-agent token usage from provider callbacks into `analysis_costs` table (agent, model, prompt_tokens, completion_tokens, usd). **DoD:** `analysis.completed` event carries real cost; row totals match provider usage.
@@ -45,12 +45,12 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 **Context:** everything is anonymous and single-brand. This phase creates the identity + tenancy backbone the rest gates on.
 
-- [ ] Clerk integration in web (sign-in/up, MFA on) and JWT verification middleware in FastAPI. **DoD:** unauthenticated `POST /v1/analyses` → 401; signed-in user succeeds.
-- [ ] Tenant schema: `tenants`, `memberships` (user_id, tenant_id, role: viewer|member|admin|super_admin), `tenant_settings` (brand name, logo URLs, theme tokens JSON, fonts, domain). Alembic migration.
-- [ ] Tenant scoping on all queries (tenant_id column + repository-layer enforcement; add Postgres RLS policies). **DoD:** integration test proves tenant A cannot read tenant B's analyses via any endpoint.
-- [ ] Runtime theming: web fetches tenant theme at request time (RSC), injects CSS variables; remove the `NEXT_PUBLIC_BRAND_NAME` build-arg hack. **DoD:** change brand name + primary color in DB, hard refresh, no rebuild, UI reflects it.
-- [ ] Per-user rate limits (Redis) on analysis creation; per-tenant concurrent-analysis cap. **DoD:** exceeding the cap returns 429 with retry-after.
-- [ ] Seed script: demo tenant + admin user for local dev.
+- [x] Auth: self-hosted email/password in the API (argon2 hashing, HS256 JWT) with register/login/me endpoints and web sign-in/up pages; SSE auth via `access_token` query param (EventSource can't set headers). *(Amended from "Clerk integration" per rule 6: Clerk would add a second external-account blocker; the brief approves self-hostable auth. Clerk/Better Auth swap path documented in docs/03; MFA moved to Phase 12 hardening.)* **DoD:** unauthenticated `POST /v1/analyses` → 401; signed-in user succeeds.
+- [x] Tenant schema: `tenants`, `memberships` (user_id, tenant_id, role: viewer|member|admin|super_admin), `tenant_settings` (brand name, logo URLs, theme tokens JSON, fonts, domain). Alembic migration. *(alembic replaces create_all; api entrypoint runs upgrade head)*
+- [x] Tenant scoping on all queries (tenant_id column + repository-layer enforcement; add Postgres RLS policies). **DoD:** integration test proves tenant A cannot read tenant B's analyses via any endpoint. *(forced RLS + non-superuser harmony_app role — superusers bypass RLS, caught by the isolation test; test_tenant_isolation.py passes)*
+- [x] Runtime theming: web fetches tenant theme at request time (RSC), injects CSS variables; remove the `NEXT_PUBLIC_BRAND_NAME` build-arg hack. **DoD:** change brand name + primary color in DB, hard refresh, no rebuild, UI reflects it. *(verified: DB update → title/tokens change live, reverted cleanly)*
+- [x] Per-user rate limits (Redis) on analysis creation; per-tenant concurrent-analysis cap. **DoD:** exceeding the cap returns 429 with retry-after. *(verified: 4th concurrent → 429, Retry-After: 60)*
+- [x] Seed script: demo tenant + admin user for local dev. *(make seed → admin@harmonycapital.dev; idempotent)*
 
 ---
 

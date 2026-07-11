@@ -6,6 +6,7 @@ import uuid
 
 import redis.asyncio as aioredis
 from arq.connections import RedisSettings
+from sqlalchemy import text
 
 from harmony_core.db import channel_for, make_engine, make_session_factory
 from harmony_core.models import Analysis, AnalysisEvent, utcnow
@@ -25,11 +26,36 @@ async def shutdown(ctx):
     await ctx["engine"].dispose()
 
 
-async def _emit(ctx, analysis_id: uuid.UUID, seq: int, event: str, data: dict) -> None:
+def _tenant_session(ctx, tenant_id: uuid.UUID):
+    """Session context manager pre-configured for RLS (analyses tables are FORCEd)."""
+
+    class _Scoped:
+        async def __aenter__(self):
+            self.session = ctx["db"]()
+            await self.session.__aenter__()
+            await self.session.execute(
+                text("SELECT set_config('app.tenant_id', :tid, false)"),
+                {"tid": str(tenant_id)},
+            )
+            return self.session
+
+        async def __aexit__(self, *exc):
+            return await self.session.__aexit__(*exc)
+
+    return _Scoped()
+
+
+async def _emit(ctx, tenant_id, analysis_id: uuid.UUID, seq: int, event: str, data: dict):
     # Persist first (replay source of truth), then publish for live listeners.
-    async with ctx["db"]() as session:
+    async with _tenant_session(ctx, tenant_id) as session:
         session.add(
-            AnalysisEvent(analysis_id=analysis_id, seq=seq, event_type=event, payload=data)
+            AnalysisEvent(
+                analysis_id=analysis_id,
+                tenant_id=tenant_id,
+                seq=seq,
+                event_type=event,
+                payload=data,
+            )
         )
         await session.commit()
     await ctx["redis"].publish(
@@ -38,8 +64,8 @@ async def _emit(ctx, analysis_id: uuid.UUID, seq: int, event: str, data: dict) -
     )
 
 
-async def _set_status(ctx, analysis_id: uuid.UUID, **fields) -> None:
-    async with ctx["db"]() as session:
+async def _set_status(ctx, tenant_id, analysis_id: uuid.UUID, **fields) -> None:
+    async with _tenant_session(ctx, tenant_id) as session:
         analysis = await session.get(Analysis, analysis_id)
         if analysis:
             for key, value in fields.items():
@@ -47,16 +73,17 @@ async def _set_status(ctx, analysis_id: uuid.UUID, **fields) -> None:
             await session.commit()
 
 
-async def run_analysis(ctx, analysis_id: str) -> None:
+async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
     aid = uuid.UUID(analysis_id)
-    async with ctx["db"]() as session:
+    tid = uuid.UUID(tenant_id)
+    async with _tenant_session(ctx, tid) as session:
         analysis = await session.get(Analysis, aid)
         if analysis is None:
-            log.warning("analysis %s not found, skipping", analysis_id)
+            log.warning("analysis %s not found for tenant %s, skipping", analysis_id, tenant_id)
             return
         ticker, trade_date = analysis.ticker, analysis.trade_date
 
-    await _set_status(ctx, aid, status="running", started_at=utcnow())
+    await _set_status(ctx, tid, aid, status="running", started_at=utcnow())
     started = time.monotonic()
     seq = 0
     total_cost = 0.0
@@ -65,15 +92,16 @@ async def run_analysis(ctx, analysis_id: str) -> None:
         runner = get_runner()
         async for ev in runner.run(ticker, trade_date.isoformat()):
             seq += 1
-            await _emit(ctx, aid, seq, ev.event, ev.data)
+            await _emit(ctx, tid, aid, seq, ev.event, ev.data)
             if ev.event == "agent.started":
-                await _set_status(ctx, aid, current_node=ev.data.get("agent"))
+                await _set_status(ctx, tid, aid, current_node=ev.data.get("agent"))
             elif ev.event == "agent.completed":
                 total_cost += float(ev.data.get("cost_usd") or 0)
 
         seq += 1
         await _emit(
             ctx,
+            tid,
             aid,
             seq,
             "analysis.completed",
@@ -83,18 +111,21 @@ async def run_analysis(ctx, analysis_id: str) -> None:
                 "total_cost_usd": round(total_cost, 4),
             },
         )
-        await _set_status(ctx, aid, status="completed", completed_at=utcnow())
+        await _set_status(ctx, tid, aid, status="completed", completed_at=utcnow())
     except Exception as exc:  # noqa: BLE001 — the failure must reach the stream
         log.exception("analysis %s failed", analysis_id)
         seq += 1
         await _emit(
             ctx,
+            tid,
             aid,
             seq,
             "analysis.failed",
             {"error_code": "engine_error", "message": str(exc), "retryable": False},
         )
-        await _set_status(ctx, aid, status="failed", error=str(exc), completed_at=utcnow())
+        await _set_status(
+            ctx, tid, aid, status="failed", error=str(exc), completed_at=utcnow()
+        )
 
 
 class WorkerSettings:

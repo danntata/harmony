@@ -1,18 +1,20 @@
 """Scaffold subset of the schema in docs/02-database-schema.md.
 
-Tables are created via metadata.create_all on API startup for now;
-alembic migrations replace that before any real data matters.
+Schema is managed by alembic (infra/migrations); the API container runs
+`alembic upgrade head` on boot.
 """
 
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
-# Single default tenant until auth + tenant management land (docs/02 tenants table).
+# Seeded default tenant; real tenants are rows created via admin/seed flows.
 DEFAULT_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+ROLES = ("viewer", "member", "admin", "super_admin")
 
 
 def utcnow() -> datetime:
@@ -23,6 +25,69 @@ class Base(DeclarativeBase):
     pass
 
 
+# ── Tenancy & identity ──────────────────────────────────────────────────
+
+
+class Tenant(Base):
+    __tablename__ = "tenants"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    slug: Mapped[str] = mapped_column(String(63), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    custom_domain: Mapped[str | None] = mapped_column(String(255), unique=True, default=None)
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TenantSettings(Base):
+    __tablename__ = "tenant_settings"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    brand_name: Mapped[str] = mapped_column(String(120))
+    logo_light_url: Mapped[str | None] = mapped_column(Text, default=None)
+    logo_dark_url: Mapped[str | None] = mapped_column(Text, default=None)
+    # CSS-variable map consumed verbatim by the web root layout (docs/04 §4.4),
+    # e.g. {"--steel": "#4A6B8A", "--gold": "#B08A3E"}
+    theme_tokens: Mapped[dict] = mapped_column(JSONB, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    email: Mapped[str] = mapped_column(String(255), unique=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    display_name: Mapped[str | None] = mapped_column(String(120), default=None)
+    timezone: Mapped[str] = mapped_column(String(50), default="UTC")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    role: Mapped[str] = mapped_column(String(20), default="member")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ── Analyses (core domain) ──────────────────────────────────────────────
+
+
 class Analysis(Base):
     __tablename__ = "analyses"
 
@@ -31,6 +96,9 @@ class Analysis(Base):
     )
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), default=DEFAULT_TENANT_ID, index=True
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), default=None
     )
     ticker: Mapped[str] = mapped_column(String(20))
     trade_date: Mapped[date] = mapped_column(Date)
@@ -59,3 +127,7 @@ class AnalysisEvent(Base):
     event_type: Mapped[str] = mapped_column(String(40))
     payload: Mapped[dict] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# Tables subject to row-level security (owner is FORCEd too; see migration).
+RLS_TABLES = ("analyses", "analysis_events")

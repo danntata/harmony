@@ -10,6 +10,10 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "redis>=5.0",
     "arq>=0.26",
+    "alembic>=1.13",
+    "pyjwt>=2.9",
+    "pwdlib[argon2]>=0.2",
+    "email-validator>=2.0",
 ]
 
 [build-system]
