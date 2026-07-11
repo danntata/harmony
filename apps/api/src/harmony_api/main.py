@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from harmony_core.db import make_engine, make_session_factory
 
-from .routers import analyses, auth, public, research, watchlist
+from .routers import analyses, auth, notifications, public, research, watchlist
 
 
 @asynccontextmanager
@@ -47,3 +47,4 @@ app.include_router(public.router, prefix="/v1")
 app.include_router(analyses.router, prefix="/v1")
 app.include_router(research.router, prefix="/v1")
 app.include_router(watchlist.router, prefix="/v1")
+app.include_router(notifications.router, prefix="/v1")

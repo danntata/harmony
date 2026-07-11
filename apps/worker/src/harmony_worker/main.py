@@ -12,6 +12,8 @@ from harmony_core.db import channel_for, make_engine, make_session_factory
 from harmony_core.models import Analysis, AnalysisEvent, Report, utcnow
 from harmony_engine.runner import get_runner
 
+from .notify import dispatch
+
 log = logging.getLogger("harmony.worker")
 
 ANALYST_SECTIONS = ("fundamentals", "technical", "news", "sentiment")
@@ -100,6 +102,40 @@ async def _set_status(ctx, tenant_id, analysis_id: uuid.UUID, **fields) -> None:
             await session.commit()
 
 
+async def _dispatch_watchlist_signals(
+    ctx, tenant_id: uuid.UUID, analysis_id: uuid.UUID, ticker: str, decision: dict
+) -> None:
+    """Strong verdicts notify everyone in the tenant watching the ticker.
+
+    (Interim trigger — the full signals engine with entry zones and lifecycle
+    is TASKS.md phase 8; this keeps the 'signal' channel exercised until then.)
+    """
+    rating = decision.get("rating")
+    if not isinstance(rating, int) or rating == 3:
+        return  # only conviction calls (1,2 = sell-side; 4,5 = buy-side)
+    from sqlalchemy import select
+
+    from harmony_core.models import Watchlist, WatchlistItem
+
+    async with _tenant_session(ctx, tenant_id) as session:
+        watchers = (
+            await session.execute(
+                select(Watchlist.user_id)
+                .join(WatchlistItem, WatchlistItem.watchlist_id == Watchlist.id)
+                .where(WatchlistItem.ticker == ticker)
+            )
+        ).scalars().all()
+    action = str(decision.get("action", "")).replace("_", " ").upper()
+    for user_id in set(watchers):
+        await dispatch(
+            ctx, _tenant_session, tenant_id, user_id,
+            "signal",
+            f"New {action} signal on {ticker}",
+            f"Rated {rating}/5 with {round(float(decision.get('confidence', 0)) * 100)}% confidence — on your watchlist.",
+            {"path": f"/research/{ticker}", "analysis_id": str(analysis_id)},
+        )
+
+
 async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
     aid = uuid.UUID(analysis_id)
     tid = uuid.UUID(tenant_id)
@@ -110,6 +146,7 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             return
         ticker, trade_date = analysis.ticker, analysis.trade_date
         run_config = analysis.config_snapshot or {}
+        owner_id = analysis.user_id
 
     await _set_status(ctx, tid, aid, status="running", started_at=utcnow())
     started = time.monotonic()
@@ -155,6 +192,25 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             },
         )
         await _set_status(ctx, tid, aid, status="completed", completed_at=utcnow())
+
+        await _dispatch_watchlist_signals(ctx, tid, aid, ticker, report.decision or {})
+
+        if owner_id:
+            decision = report.decision or {}
+            rating = decision.get("rating")
+            action = str(decision.get("action", "")).replace("_", " ").upper()
+            summary = (
+                f"Portfolio Manager rating: {action} ({rating}/5)"
+                if rating
+                else "Your analysis is ready."
+            )
+            await dispatch(
+                ctx, _tenant_session, tid, owner_id,
+                "analysis_complete",
+                f"Your {ticker} deep-dive is ready",
+                summary,
+                {"path": f"/research/{ticker}", "analysis_id": analysis_id},
+            )
     except Exception as exc:  # noqa: BLE001 — the failure must reach the stream
         log.exception("analysis %s failed", analysis_id)
         seq += 1
@@ -169,6 +225,14 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
         await _set_status(
             ctx, tid, aid, status="failed", error=str(exc), completed_at=utcnow()
         )
+        if owner_id:
+            await dispatch(
+                ctx, _tenant_session, tid, owner_id,
+                "analysis_failed",
+                f"{ticker} analysis failed",
+                "The run hit an error — open the Command Center for details.",
+                {"path": f"/command-center/{analysis_id}", "analysis_id": analysis_id},
+            )
 
 
 class WorkerSettings:

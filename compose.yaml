@@ -43,6 +43,7 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ENGINE_MODE: ${ENGINE_MODE:-stub}
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
     ports:
       - "8000:8000"
     depends_on:
@@ -72,6 +73,15 @@ services:
       ALPHA_VANTAGE_API_KEY: ${ALPHA_VANTAGE_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Notifications
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_CLAIM_EMAIL: ${VAPID_CLAIM_EMAIL:-mailto:admin@harmonycapital.dev}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:3000}
+      EMAIL_FROM: ${EMAIL_FROM:-research@harmonycapital.dev}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-mailhog}
+      SMTP_PORT: ${SMTP_PORT:-1025}
       LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
       DEEP_THINK_LLM: ${DEEP_THINK_LLM:-claude-fable-5}
       QUICK_THINK_LLM: ${QUICK_THINK_LLM:-claude-haiku-4-5-20251001}
@@ -82,6 +92,11 @@ services:
       api:
         condition: service_healthy # api creates tables on startup (alembic later)
     stop_grace_period: 30s
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1 # dev SMTP sink; Resend replaces it in prod
+    ports:
+      - "8025:8025" # web UI to inspect sent mail
 
   web:
     build:

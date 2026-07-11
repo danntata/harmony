@@ -55,7 +55,9 @@
       "Bash(curl -s http://localhost:3000/watchlist -o /dev/null -w 'watchlist page: HTTP %{http_code}\\\\n')",
       "Bash(git commit -q -m 'phase-3: Research Terminal, watchlist, price charts, PDF export *)",
       "Bash(python3 -c 'import json,sys; d=json.load\\(sys.stdin\\); print\\(\"config_snapshot:\", d[\"config_snapshot\"]\\)')",
-      "Bash(git commit -q -m 'phase-4: Command Center v2 — animated pipeline, debate columns, decision panel, per-run depth *)"
+      "Bash(git commit -q -m 'phase-4: Command Center v2 — animated pipeline, debate columns, decision panel, per-run depth *)",
+      "Bash(uv run *)",
+      "Bash(git commit -q -m 'phase-5: notifications — dispatcher, in-app bell \\(live SSE\\), web push, SMTP email, preferences *)"
     ]
   }
 }

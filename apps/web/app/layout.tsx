@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
+import NotificationBell from "../components/NotificationBell";
 import AuthNav from "./nav";
 
 const API_INTERNAL = process.env.API_INTERNAL_URL ?? "http://localhost:8000";
@@ -38,6 +39,7 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: theme.brand_name,
     description: "AI research desk — institutional depth, retail simplicity.",
+    manifest: "/manifest.json",
   };
 }
 
@@ -66,6 +68,9 @@ export default async function RootLayout({
             {theme.brand_name}
           </a>
           <AuthNav />
+          <span className="ml-4">
+            <NotificationBell />
+          </span>
         </header>
         <main className="mx-auto w-full max-w-4xl flex-1 px-6 py-8">{children}</main>
         <footer

@@ -39,3 +39,7 @@ export function eventsUrl(analysisId: string): string {
   const token = getToken();
   return `${API}/v1/analyses/${analysisId}/events?access_token=${encodeURIComponent(token ?? "")}`;
 }
+
+export function eventsBase(): string {
+  return API;
+}

@@ -84,12 +84,12 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 **Context:** roadmap puts push + email for completed analyses in MVP. Build the dispatcher slim and custom first (Redis-backed); adopt Novu later only if channel count grows.
 
-- [ ] Notification core: `notifications` table (type, payload, read_at), `notification_preferences` (per type × channel), dispatcher service in worker consuming internal events.
-- [ ] In-app center: bell + unread badge + feed drawer; mark-read; realtime via existing SSE hub (user-scoped channel).
-- [ ] PWA + Web Push: Serwist service worker, install prompt, VAPID keys in env, `push_subscriptions` table, subscribe/unsubscribe UI in settings. **DoD:** analysis completes with the tab closed → OS notification arrives, click deep-links to the report.
-- [ ] Email via Resend + React Email: branded "analysis complete" and "signal alert" templates using tenant config; SMTP fallback env for self-hosting. One-tap unsubscribe link per type.
-- [ ] Preferences UI: per-type, per-channel toggles; quiet hours with timezone; server-side frequency cap.
-- [ ] Notification types wired: analysis.completed, analysis.failed, watchlist signal (stub trigger until Phase 8 signals exist).
+- [x] Notification core: `notifications` table (type, payload, read_at), `notification_preferences` (per type × channel), dispatcher service in worker consuming internal events. *(migration 0004; slim dispatcher in worker/notify.py — prefs, quiet hours, daily cap, never raises into the run)*
+- [x] In-app center: bell + unread badge + feed drawer; mark-read; realtime via existing SSE hub (user-scoped channel). *(verified in browser: badge updated live without reload)*
+- [!] PWA + Web Push: service worker (hand-rolled push receiver + offline shell; Serwist deferred to Phase 14 per rule 6), install manifest, VAPID keys in env, `push_subscriptions` table, subscribe/unsubscribe UI in settings. **DoD:** analysis completes with the tab closed → OS notification arrives, click deep-links to the report. *(BLOCKED on manual check: full stack implemented incl. 410-pruning; OS-level delivery needs a real browser granting notification permission — enable in Settings → Notifications and run an analysis.)*
+- [x] Email via SMTP-first (MailHog in dev compose — verifiable without external accounts; Resend via RESEND_API_KEY switch; React Email deferred with Serwist per rule 6): branded analysis-complete + signal templates from tenant config. *(MailHog delivery + preference suppression covered by integration tests; per-type unsubscribe links land with the template editor in Phase 9)*
+- [x] Preferences UI: per-type, per-channel toggles; quiet hours with timezone; server-side frequency cap. *(matrix + quiet hours + max/day at /settings/notifications; cap enforced in dispatcher via Redis)*
+- [x] Notification types wired: analysis.completed, analysis.failed, watchlist signal (stub trigger until Phase 8 signals exist). *(signal = conviction verdicts (≠3/5) on watched tickers, tenant-wide; integration-tested)*
 
 ---
 
