@@ -13,7 +13,17 @@ export default function AuthNav() {
   if (signedIn === null) return <span className="ml-auto" />;
 
   return (
-    <span className="ml-auto text-sm">
+    <span className="ml-auto flex items-center gap-4 text-sm">
+      {signedIn && (
+        <>
+          <a href="/" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+            Analyze
+          </a>
+          <a href="/watchlist" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+            Watchlist
+          </a>
+        </>
+      )}
       {signedIn ? (
         <button
           type="button"

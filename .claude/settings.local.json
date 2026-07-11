@@ -47,7 +47,13 @@
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_tenant_isolation.py::test_cross_tenant_isolation -x)",
       "Bash(chmod +x infra/docker/postgres-init/01-app-role.sh)",
       "Bash(break)",
-      "Bash(git commit -q -m 'phase-2: auth, tenancy with enforced RLS, runtime theming, rate limits, seed *)"
+      "Bash(git commit -q -m 'phase-2: auth, tenancy with enforced RLS, runtime theming, rate limits, seed *)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_research_flow.py::test_pdf_export_contains_disclaimer -q)",
+      "Bash(.venv/bin/python -)",
+      "Bash(curl -s http://localhost:3000/research/NVDA -o /dev/null -w 'research page: HTTP %{http_code}\\\\n')",
+      "Bash(curl -s http://localhost:3000/watchlist -o /dev/null -w 'watchlist page: HTTP %{http_code}\\\\n')",
+      "Bash(git commit -q -m 'phase-3: Research Terminal, watchlist, price charts, PDF export *)"
     ]
   }
 }

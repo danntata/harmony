@@ -9,10 +9,37 @@ from arq.connections import RedisSettings
 from sqlalchemy import text
 
 from harmony_core.db import channel_for, make_engine, make_session_factory
-from harmony_core.models import Analysis, AnalysisEvent, utcnow
+from harmony_core.models import Analysis, AnalysisEvent, Report, utcnow
 from harmony_engine.runner import get_runner
 
 log = logging.getLogger("harmony.worker")
+
+ANALYST_SECTIONS = ("fundamentals", "technical", "news", "sentiment")
+
+
+class ReportBuilder:
+    """Accumulates the event stream into the persisted report shape."""
+
+    def __init__(self) -> None:
+        self.sections: dict = {"debate": []}
+        self.decision: dict = {}
+
+    def take(self, event: str, data: dict) -> None:
+        if event == "agent.completed" and data.get("agent") in ANALYST_SECTIONS:
+            if data.get("summary"):
+                self.sections[data["agent"]] = data["summary"]
+        elif event == "debate.round":
+            self.sections["debate"].append(
+                {k: data.get(k) for k in ("round", "of", "bull_summary", "bear_summary")}
+            )
+        elif event == "debate.verdict":
+            self.sections["debate_verdict"] = data.get("research_manager", {})
+        elif event == "trade.proposal":
+            self.sections["proposal"] = data.get("trader", {})
+        elif event == "risk.assessment":
+            self.sections["risk"] = data
+        elif event == "decision.final":
+            self.decision = data
 
 
 async def startup(ctx):
@@ -88,15 +115,30 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
     seq = 0
     total_cost = 0.0
 
+    report = ReportBuilder()
     try:
         runner = get_runner()
         async for ev in runner.run(ticker, trade_date.isoformat()):
             seq += 1
             await _emit(ctx, tid, aid, seq, ev.event, ev.data)
+            report.take(ev.event, ev.data)
             if ev.event == "agent.started":
                 await _set_status(ctx, tid, aid, current_node=ev.data.get("agent"))
             elif ev.event == "agent.completed":
                 total_cost += float(ev.data.get("cost_usd") or 0)
+
+        async with _tenant_session(ctx, tid) as session:
+            session.add(
+                Report(
+                    analysis_id=aid,
+                    tenant_id=tid,
+                    ticker=ticker,
+                    trade_date=trade_date,
+                    sections=report.sections,
+                    decision=report.decision,
+                )
+            )
+            await session.commit()
 
         seq += 1
         await _emit(

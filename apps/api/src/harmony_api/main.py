@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from harmony_core.db import make_engine, make_session_factory
 
-from .routers import analyses, auth, public
+from .routers import analyses, auth, public, research, watchlist
 
 
 @asynccontextmanager
@@ -45,3 +45,5 @@ async def healthz():
 app.include_router(auth.router, prefix="/v1")
 app.include_router(public.router, prefix="/v1")
 app.include_router(analyses.router, prefix="/v1")
+app.include_router(research.router, prefix="/v1")
+app.include_router(watchlist.router, prefix="/v1")

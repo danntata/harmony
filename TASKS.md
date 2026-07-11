@@ -58,12 +58,12 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 **Context:** turn structured agent outputs into the institutional memo experience. MVP module #1.
 
-- [ ] `reports` model: persist the full structured output of each completed analysis (per-section: fundamentals, technical, news, sentiment, debate summary, risk, decision).
-- [ ] Ticker page `/research/[ticker]`: latest report rendered as an investment memo (exec summary → sections → decision box with rating, confidence, horizon, risks); history list of prior analyses. Frost-glass, serif display type, tabular figures.
-- [ ] Price chart on ticker page via TradingView Lightweight Charts (daily candles from the data provider, cached in Redis 15min). **DoD:** chart renders offline from cache when provider key is absent (stub candles in stub mode).
-- [ ] PDF export of a report (server-rendered; brand header from tenant config). **DoD:** downloaded PDF matches memo content, carries the research-not-advice disclaimer.
-- [ ] Watchlist: `watchlists`/`watchlist_items` tables, add/remove from ticker page and a `/watchlist` view showing latest rating + last analysis time per ticker, "Run analysis" button.
-- [ ] Disclaimer component rendered on every research surface (required by upstream framing).
+- [x] `reports` model: persist the full structured output of each completed analysis (per-section: fundamentals, technical, news, sentiment, debate summary, risk, decision). *(worker ReportBuilder accumulates the event stream; migration 0002 with RLS)*
+- [x] Ticker page `/research/[ticker]`: latest report rendered as an investment memo (exec summary → sections → decision box with rating, confidence, horizon, risks); history list of prior analyses. Frost-glass, serif display type, tabular figures.
+- [x] Price chart on ticker page via TradingView Lightweight Charts (daily candles from the data provider, cached in Redis 15min). **DoD:** chart renders offline from cache when provider key is absent (stub candles in stub mode). *(AV → stub fallback verified; second fetch hits cache)*
+- [x] PDF export of a report (server-rendered; brand header from tenant config). **DoD:** downloaded PDF matches memo content, carries the research-not-advice disclaimer. *(fpdf2; disclaimer verified in decompressed stream)*
+- [x] Watchlist: `watchlists`/`watchlist_items` tables, add/remove from ticker page and a `/watchlist` view showing latest rating + last analysis time per ticker, "Run analysis" button.
+- [x] Disclaimer component rendered on every research surface (required by upstream framing). *(components/Disclaimer.tsx on research + watchlist; global footer everywhere)*
 
 ---
 
