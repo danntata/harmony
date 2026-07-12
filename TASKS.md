@@ -148,10 +148,10 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ## Phase 11 — Strategy Lab
 
-- [ ] Backtest engine wrapper: run the engine's decision logic over a historical date range for a ticker set (respecting the framework's backtesting date fidelity), sandboxed as long-running arq jobs with progress SSE (reuse hub).
-- [ ] Strategy config model: saved strategies (tickers, cadence, depth, provider, sizing rules), versioned.
-- [ ] Results UI: equity curve vs SPY, drawdown, win rate, per-decision drill-in to the memo that drove it; compare two strategies side by side.
-- [ ] Guardrails: Institutional tier only, hard cost ceiling per backtest with pre-run estimate + confirm.
+- [x] Backtest engine wrapper: run the engine's decision logic over a historical date range for a ticker set (respecting the framework's backtesting date fidelity), sandboxed as long-running arq jobs with progress SSE (reuse hub). *(amended per rule 6: progress via 2s polling on the backtest row — the SSE hub is analysis-keyed; upgrade path noted. Stub runs use speed=0.01 inside backtests — no UX pacing needed)*
+- [x] Strategy config model: saved strategies (tickers, cadence, depth, provider, sizing rules), versioned. *(same-name saves bump version; list shows latest per name + all versions; migration 0009)*
+- [x] Results UI: equity curve vs SPY, drawdown, win rate, per-decision drill-in to the memo that drove it; compare two strategies side by side. *(curve overlay incl. compare-with; trades table with ratings; verified in browser)*
+- [x] Guardrails: Institutional tier only, hard cost ceiling per backtest with pre-run estimate + confirm. *(BACKTEST_COST_CEILING_USD env, default $20 — over-ceiling and unconfirmed both 422, covered by tests; tier gate attaches when billing un-defers)*
 
 ---
 

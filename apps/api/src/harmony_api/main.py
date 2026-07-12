@@ -15,7 +15,10 @@ from .routers import (
     auth,
     dashboard,
     ideas,
+    lab,
+    markets,
     notifications,
+    performance,
     portfolios,
     public,
     research,
@@ -63,3 +66,6 @@ app.include_router(portfolios.router, prefix="/v1")
 app.include_router(dashboard.router, prefix="/v1")
 app.include_router(admin.router, prefix="/v1")
 app.include_router(ideas.router, prefix="/v1")
+app.include_router(performance.router, prefix="/v1")
+app.include_router(markets.router, prefix="/v1")
+app.include_router(lab.router, prefix="/v1")

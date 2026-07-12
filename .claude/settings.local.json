@@ -85,7 +85,8 @@
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py -q)",
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py apps/api/tests/test_markets_performance_flow.py -q)",
       "Bash(.venv/bin/python -m pytest packages/core/tests/test_backtest_unit.py -q --tb=short)",
-      "Bash(git commit -q -m 'phase-10: Performance Analytics + Market Intelligence Hub + daily digest *)"
+      "Bash(git commit -q -m 'phase-10: Performance Analytics + Market Intelligence Hub + daily digest *)",
+      "Bash(git commit -q -m 'phase-11: Strategy Lab — backtests over the engine with cost guardrails *)"
     ]
   }
 }
