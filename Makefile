@@ -18,11 +18,13 @@ logs:
 	docker compose logs -f api worker
 
 # Rule 5 of TASKS.md: the walking skeleton must always work.
-# Uses the seeded admin (make seed) since all endpoints require auth.
+# Registers a fresh throwaway user each run so daily rate limits on shared
+# accounts can't false-alarm the check.
 skeleton-check:
 	@curl -sf http://localhost:8000/healthz > /dev/null && echo "api: ok" || (echo "api: DOWN" && exit 1)
-	@TOKEN=$$(curl -sf -X POST http://localhost:8000/v1/auth/login -H 'Content-Type: application/json' \
-	  -d '{"email":"admin@harmonycapital.dev","password":"harmony-admin-1"}' \
+	@EMAIL="skel-$$(date +%s)@harmonycapital.dev" && \
+	TOKEN=$$(curl -sf -X POST http://localhost:8000/v1/auth/register -H 'Content-Type: application/json' \
+	  -d "{\"email\":\"$$EMAIL\",\"password\":\"skeleton-pw-1\"}" \
 	  | python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])') && \
 	ID=$$(curl -sf -X POST http://localhost:8000/v1/analyses -H "Authorization: Bearer $$TOKEN" \
 	  -H 'Content-Type: application/json' -d '{"ticker":"SKEL"}' \
