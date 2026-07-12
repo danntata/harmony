@@ -124,6 +124,19 @@ async def create_signal_from_report(
     return signal
 
 
+async def _set_alpha(redis, signal: Signal) -> None:
+    """Alpha vs SPY over the signal's lifetime (docs/07 module 7)."""
+    from .market import alpha_for, spy_move_between
+
+    if signal.realized_move_pct is None or signal.closed_at is None:
+        return
+    spy = await spy_move_between(redis, signal.created_at, signal.closed_at)
+    if spy is not None:
+        signal.alpha_vs_spy = alpha_for(
+            signal.direction, float(signal.realized_move_pct), spy
+        )
+
+
 def _close(signal: Signal, status: str, price: float, now: datetime) -> None:
     signal.status = status
     signal.closed_at = now
@@ -155,6 +168,7 @@ async def evaluate_signals(session: AsyncSession, redis) -> list[dict]:
 
         if signal.expires_at and now >= signal.expires_at:
             _close(signal, "expired", price, now)
+            await _set_alpha(redis, signal)
             events.append({"kind": "closed", "signal": signal, "price": price})
             continue
         if signal.direction == "watch":
@@ -170,6 +184,7 @@ async def evaluate_signals(session: AsyncSession, redis) -> list[dict]:
         hit_stop = stop is not None and (price <= stop if long_side else price >= stop)
         if hit_target or hit_stop:
             _close(signal, "triggered" if hit_target else "stopped", price, now)
+            await _set_alpha(redis, signal)
             events.append({"kind": "closed", "signal": signal, "price": price})
             continue
 

@@ -17,6 +17,7 @@ const TYPE_LABELS: Record<string, string> = {
   analysis_failed: "Analysis failed",
   signal: "Watchlist signals",
   price_alert: "Price & stop alerts",
+  digest: "Daily AI market brief (opt-in)",
 };
 const CHANNEL_LABELS: Record<string, string> = {
   in_app: "In-app",

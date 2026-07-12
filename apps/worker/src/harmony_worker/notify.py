@@ -46,8 +46,12 @@ def _user_channel(user_id) -> str:
 
 
 async def _enabled(session, user_id, notif_type: str, channel: str) -> bool:
+    from harmony_core.models import OPT_IN_NOTIF_TYPES
+
     row = await session.get(NotificationPreference, (user_id, notif_type, channel))
-    return row.enabled if row else True
+    if row is not None:
+        return row.enabled
+    return notif_type not in OPT_IN_NOTIF_TYPES  # digest is opt-in
 
 
 def _in_quiet_hours(settings: NotificationSettings | None, tz_name: str) -> bool:

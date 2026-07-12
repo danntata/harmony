@@ -139,10 +139,10 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ## Phase 10 — Agent Performance Analytics + Market Intelligence Hub
 
-- [ ] Performance module `/performance`: from `decisions` + realized returns (Phase 1 ingestion + Phase 8 outcomes) — per-agent-stage accuracy trend, decision outcome distribution, realized alpha vs SPY per decision, signal effectiveness table, reflection excerpts ("what the fund learned").
-- [ ] Backfill job: for aged decisions without outcomes, fetch realized returns and compute alpha.
-- [ ] Market Intelligence Hub `/markets`: index overview, sector rotation heatmap, fear/greed composite (documented methodology), economic calendar (provider TBD — pick free-tier-friendly source), trending tickers by analysis volume across the platform (anonymized).
-- [ ] Daily AI market brief: scheduled digest generated from the day's completed analyses + market data, delivered via Phase 5 digest channel (tier-gated Pro+).
+- [x] Performance module `/performance`: from `decisions` + realized returns (Phase 1 ingestion + Phase 8 outcomes) — per-agent-stage accuracy trend, decision outcome distribution, realized alpha vs SPY per decision, signal effectiveness table, reflection excerpts ("what the fund learned"). *(built on signal outcomes: distribution, by-rating effectiveness, monthly trend, alpha table; per-agent trends + reflections marked pending in UI until Phase 1 decision-log ingestion unblocks)*
+- [x] Backfill job: for aged decisions without outcomes, fetch realized returns and compute alpha. *(alpha computed at close + nightly backfill cron; shorts benchmarked vs −SPY, documented)*
+- [x] Market Intelligence Hub `/markets`: index overview, sector rotation heatmap, fear/greed composite (documented methodology), economic calendar (provider TBD — pick free-tier-friendly source), trending tickers by analysis volume across the platform (anonymized). *(calendar = Alpha Vantage EARNINGS_CALENDAR, 24h cache, graceful 'unavailable' state; trending kept tenant-scoped — cross-tenant would fight RLS; fear/greed = breadth+momentum+calm composite with methodology in UI)*
+- [x] Daily AI market brief: scheduled digest generated from the day's completed analyses + market data, delivered via Phase 5 digest channel (tier-gated Pro+). *(opt-in 'digest' type — absent pref = OFF; 11:00 UTC cron + admin trigger; tier gate attaches when billing un-defers; opt-in/off both covered by tests)*
 
 ---
 
@@ -194,3 +194,4 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 - Telegram/Discord webhook channel
 - Ollama local-model profile documented for self-hosters
 - Multi-language UI (framework already supports multi-language outputs)
+- TradingView alert webhooks: users' Pine strategies on tradingview.com POST alerts to our API, ingested as external signals next to AI ideas. (Pine cannot execute outside TradingView — no API exists; their Advanced Charts library is a separate gated license and also has no Pine execution.)

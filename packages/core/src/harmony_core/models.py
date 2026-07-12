@@ -291,8 +291,61 @@ class Signal(Base):
     )
     close_price: Mapped[float | None] = mapped_column(Numeric(14, 4), default=None)
     realized_move_pct: Mapped[float | None] = mapped_column(Numeric(8, 4), default=None)
+    # realized minus benchmark over the same window (shorts benchmark −SPY)
+    alpha_vs_spy: Mapped[float | None] = mapped_column(Numeric(8, 4), default=None)
     outcome: Mapped[str | None] = mapped_column(String(10), default=None)  # win|loss|neutral
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+# ── Strategy Lab (docs/07 module 8) ────────────────────────────────────
+
+
+class Strategy(Base):
+    """Saved strategy config; edits create a new version (same name)."""
+
+    __tablename__ = "strategies"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(80))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # {tickers: [..], cadence: weekly|monthly, max_debate_rounds: 1-3,
+    #  min_rating: 4, sizing: equal_weight}
+    params: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Backtest(Base):
+    __tablename__ = "backtests"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    strategy_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("strategies.id", ondelete="SET NULL"), default=None
+    )
+    params: Mapped[dict] = mapped_column(JSONB, default=dict)  # snapshot at run
+    status: Mapped[str] = mapped_column(String(15), default="queued", index=True)
+    progress: Mapped[int] = mapped_column(Integer, default=0)  # 0-100
+    estimated_cost_usd: Mapped[float | None] = mapped_column(Numeric(10, 2), default=None)
+    actual_cost_usd: Mapped[float | None] = mapped_column(Numeric(10, 2), default=None)
+    # {equity_curve: [{date, value}], spy_curve: [...], win_rate, max_drawdown_pct,
+    #  total_return_pct, spy_return_pct, decisions: [...]}
+    result: Mapped[dict] = mapped_column(JSONB, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
 
 
 # ── Admin: engine config, provider keys, templates, audit (docs/08) ────
@@ -369,7 +422,8 @@ class AuditLog(Base):
 
 # ── Notifications (docs/10) ────────────────────────────────────────────
 
-NOTIF_TYPES = ("analysis_complete", "analysis_failed", "signal", "price_alert")
+NOTIF_TYPES = ("analysis_complete", "analysis_failed", "signal", "price_alert", "digest")
+OPT_IN_NOTIF_TYPES = {"digest"}  # absent preference row = OFF (everything else = ON)
 CHANNELS = ("in_app", "push", "email")
 
 
@@ -447,4 +501,6 @@ RLS_TABLES = (
     "notification_templates",
     "audit_log",
     "signals",
+    "strategies",
+    "backtests",
 )

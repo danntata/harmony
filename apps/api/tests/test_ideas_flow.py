@@ -40,18 +40,19 @@ def _req(method, path, token=None, body=None):
 
 def _stub_decision(ticker: str) -> dict:
     """Run the deterministic stub locally to predict the verdict."""
-    from datetime import date
+    from datetime import datetime, timezone
 
     from harmony_engine.runner import StubRunner
 
     async def go():
-        events = [e async for e in StubRunner(speed=0).run(ticker, date.today().isoformat())]
+        events = [e async for e in StubRunner(speed=0).run(ticker, datetime.now(timezone.utc).date().isoformat())]
         return next(e.data for e in events if e.event == "decision.final")
 
     return asyncio.run(go())
 
 
 def _conviction_ticker(prefix: str) -> str:
+    prefix = f"{prefix}{uuid.uuid4().hex[:3].upper()}"  # unique per run — reruns must not collide with old signals
     for i in range(60):
         t = f"{prefix}{i:02d}"
         if _stub_decision(t).get("rating", 3) >= 4:

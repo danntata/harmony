@@ -358,13 +358,184 @@ async def evaluate_all_signals(ctx) -> None:
                 )
 
 
+async def backfill_alpha(ctx) -> None:
+    """Closed signals missing alpha (e.g. closed before 0008) get it computed."""
+    from harmony_core.models import Signal, Tenant
+    from harmony_core.signals import _set_alpha
+
+    async with ctx["db"]() as session:
+        tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()
+    filled = 0
+    for tenant_id in tenant_ids:
+        async with _tenant_session(ctx, tenant_id) as session:
+            rows = (
+                (await session.execute(
+                    select(Signal).where(
+                        Signal.status != "active", Signal.alpha_vs_spy.is_(None)
+                    )
+                )).scalars().all()
+            )
+            for signal in rows:
+                await _set_alpha(ctx["redis"], signal)
+                filled += 1
+            await session.commit()
+    log.info("alpha backfill: %d signals", filled)
+
+
+async def send_daily_digest(ctx) -> None:
+    """Daily AI market brief for digest opt-ins (docs/10 §10.3; tier-gating
+    attaches when billing un-defers)."""
+    from harmony_core.market import fear_greed, indices_overview
+    from harmony_core.models import (
+        Analysis, Membership, NotificationPreference, Signal, Tenant,
+    )
+
+    async with ctx["db"]() as session:
+        tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()
+
+    for tenant_id in tenant_ids:
+        async with _tenant_session(ctx, tenant_id) as session:
+            opted = set(
+                (await session.execute(
+                    select(NotificationPreference.user_id).where(
+                        NotificationPreference.notif_type == "digest",
+                        NotificationPreference.enabled.is_(True),
+                        NotificationPreference.user_id.in_(
+                            select(Membership.user_id).where(
+                                Membership.tenant_id == tenant_id
+                            )
+                        ),
+                    )
+                )).scalars().all()
+            )
+            if not opted:
+                continue
+            today_runs = (
+                (await session.execute(
+                    select(Analysis).where(
+                        Analysis.status == "completed",
+                        Analysis.created_at >= text("now() - interval '1 day'"),
+                    )
+                )).scalars().all()
+            )
+            top_ideas = (
+                (await session.execute(
+                    select(Signal).where(Signal.status == "active")
+                    .order_by(Signal.confidence.desc().nulls_last()).limit(5)
+                )).scalars().all()
+            )
+        indices = await indices_overview(ctx["redis"])
+        mood = await fear_greed(ctx["redis"])
+        spy = next((i for i in indices if i["ticker"] == "SPY"), {})
+        idea_lines = "; ".join(
+            f"{s.ticker} {s.direction.upper()} {s.rating}/5" for s in top_ideas
+        ) or "none active"
+        body = (
+            f"Market: SPY {spy.get('day_pct', 0)}% today, mood {mood['label']} "
+            f"({mood['score']}/100). Analyses completed in the last day: "
+            f"{len(today_runs)}. Top ideas: {idea_lines}."
+        )
+        for user_id in opted:
+            await dispatch(
+                ctx, _tenant_session, tenant_id, user_id,
+                "digest", "Your daily AI market brief", body, {"path": "/"},
+            )
+
+
+async def run_backtest(ctx, backtest_id: str, tenant_id: str) -> None:
+    """Strategy Lab job: one engine decision per (ticker, rebalance date),
+    then the portfolio simulation (harmony_core.backtest)."""
+    from datetime import date
+
+    from harmony_core.backtest import rebalance_dates, simulate
+    from harmony_core.marketdata import get_candles
+    from harmony_core.models import Backtest
+
+    bid = uuid.UUID(backtest_id)
+    tid = uuid.UUID(tenant_id)
+
+    async def update(**fields):
+        async with _tenant_session(ctx, tid) as session:
+            row = await session.get(Backtest, bid)
+            if row:
+                for k, v in fields.items():
+                    setattr(row, k, v)
+                await session.commit()
+
+    async with _tenant_session(ctx, tid) as session:
+        backtest = await session.get(Backtest, bid)
+        if backtest is None:
+            return
+        params = backtest.params
+
+    await update(status="running", progress=1)
+    try:
+        tickers = [t.upper() for t in params["tickers"]]
+        start = date.fromisoformat(params["start"])
+        end = date.fromisoformat(params["end"])
+        dates = rebalance_dates(start, end, params.get("cadence", "weekly"))
+        rounds = int(params.get("max_debate_rounds", 1))
+
+        mode = os.environ.get("ENGINE_MODE", "stub")
+        if mode == "stub":
+            # No UX pacing inside backtests — near-instant deterministic runs
+            from harmony_engine.runner import StubRunner
+
+            runner = StubRunner(speed=0.01)
+        else:
+            runner = get_runner()
+
+        decisions: dict[tuple[str, str], dict] = {}
+        total_cost = 0.0
+        total_runs = len(tickers) * len(dates)
+        done = 0
+        for d in dates:
+            for ticker in tickers:
+                async for ev in runner.run(
+                    ticker, d.isoformat(), config={"max_debate_rounds": rounds}
+                ):
+                    if ev.event == "decision.final":
+                        decisions[(ticker, d.isoformat())] = ev.data
+                    elif ev.event == "agent.completed":
+                        total_cost += float(ev.data.get("cost_usd") or 0)
+                done += 1
+                await update(progress=min(90, int(done / total_runs * 90)))
+
+        candles_by_ticker = {
+            t: (await get_candles(ctx["redis"], t)).get("candles") or [] for t in tickers
+        }
+        spy = (await get_candles(ctx["redis"], "SPY")).get("candles") or []
+        result = simulate(
+            decisions, candles_by_ticker, spy, dates, end,
+            min_rating=int(params.get("min_rating", 4)),
+        )
+        result["decisions"] = [
+            {"ticker": t, "date": d, "rating": v.get("rating"), "action": v.get("action")}
+            for (t, d), v in sorted(decisions.items(), key=lambda kv: kv[0][1])
+        ]
+        await update(
+            status="completed", progress=100, result=result,
+            actual_cost_usd=round(total_cost, 2), completed_at=utcnow(),
+        )
+    except Exception as exc:  # noqa: BLE001 — surface in the UI
+        log.exception("backtest %s failed", backtest_id)
+        await update(status="failed", error=str(exc), completed_at=utcnow())
+
+
 class WorkerSettings:
-    functions = [run_analysis, evaluate_all_signals]
+    functions = [
+        run_analysis, evaluate_all_signals, send_daily_digest,
+        backfill_alpha, run_backtest,
+    ]
     cron_jobs = [
         # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe
-        cron(snapshot_all_portfolios, hour=21, minute=10),
+        cron(snapshot_all_portfolios, hour=21, minute=10, second=0),
         # price-alert engine: every 10 minutes
-        cron(evaluate_all_signals, minute={0, 10, 20, 30, 40, 50}),
+        cron(evaluate_all_signals, minute={0, 10, 20, 30, 40, 50}, second=0),
+        # daily brief at 11:00 UTC ≈ US pre-market
+        cron(send_daily_digest, hour=11, minute=0, second=0),
+        # nightly outcome/alpha backfill
+        cron(backfill_alpha, hour=22, minute=0, second=0),
     ]
     on_startup = startup
     on_shutdown = shutdown

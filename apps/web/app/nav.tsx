@@ -36,6 +36,15 @@ export default function AuthNav() {
           <a href="/portfolio" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Portfolio
           </a>
+          <a href="/markets" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+            Markets
+          </a>
+          <a href="/performance" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+            Performance
+          </a>
+          <a href="/lab" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+            Lab
+          </a>
           {isAdmin && (
             <a href="/admin" className="hover:underline" style={{ color: "var(--gold)" }}>
               Admin

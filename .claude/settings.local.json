@@ -80,7 +80,12 @@
       "Bash(sed -i '' 's|\\\\.venv/bin/python -m pytest packages/engine/tests -q|.venv/bin/python -m pytest packages/engine/tests packages/core/tests -q|' Makefile)",
       "Bash(sed -i '' 's|uv run pytest packages/engine/tests -q|uv run pytest packages/engine/tests packages/core/tests -q|' .github/workflows/ci.yml)",
       "Bash(.venv/bin/python -m pytest packages/engine/tests packages/core/tests -q)",
-      "Bash(git commit -q -m 'phase-8: Trade Ideas Center + signals engine *)"
+      "Bash(git commit -q -m 'phase-8: Trade Ideas Center + signals engine *)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py::test_entry_zone_alert_fires_once -q --tb=line)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py -q)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py apps/api/tests/test_markets_performance_flow.py -q)",
+      "Bash(.venv/bin/python -m pytest packages/core/tests/test_backtest_unit.py -q --tb=short)",
+      "Bash(git commit -q -m 'phase-10: Performance Analytics + Market Intelligence Hub + daily digest *)"
     ]
   }
 }

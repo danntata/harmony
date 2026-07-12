@@ -332,6 +332,14 @@ async def evaluate_signals_now(request: Request, auth: Auth, session: TenantSess
     return {"queued": True}
 
 
+@router.post("/digest/send", status_code=202)
+async def send_digest_now(request: Request, auth: Auth, session: TenantSession):
+    """Send the daily brief immediately (cron runs it 11:00 UTC)."""
+    await request.app.state.arq.enqueue_job("send_daily_digest")
+    await _audit(session, auth, "digest.sent", {})
+    return {"queued": True}
+
+
 # ── usage (basic until Phase 7 lands) ───────────────────────────────────
 
 
