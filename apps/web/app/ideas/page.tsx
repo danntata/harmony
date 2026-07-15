@@ -2,13 +2,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import AssetBadge from "../../components/AssetBadge";
 import Disclaimer from "../../components/Disclaimer";
+import { AssetClass, formatPrice, hasPips, pipDistance } from "../../lib/instruments";
 import { authFetch, getToken } from "../../lib/auth";
 
 type Idea = {
   id: string;
   analysis_id: string;
   ticker: string;
+  asset_class?: AssetClass;
   direction: "buy" | "sell" | "watch";
   rating: number;
   confidence: number | null;
@@ -72,7 +75,7 @@ function Rails({ idea }: { idea: Idea }) {
               className="absolute top-6 -translate-x-1/2 font-mono text-[9px] whitespace-nowrap"
               style={{ left: `${x(v)}%`, color: "var(--ink-3)" }}
             >
-              {label} {v}
+              {label} {formatPrice(idea.asset_class, idea.ticker, v)}
             </span>
           </span>
         ) : null,
@@ -96,6 +99,7 @@ function IdeaCard({ idea }: { idea: Idea }) {
         >
           {dir.label}
         </span>
+        <AssetBadge assetClass={idea.asset_class} />
         <span style={{ color: "var(--gold)" }}>
           {"★".repeat(idea.rating)}
           <span style={{ color: "var(--border)" }}>{"★".repeat(5 - idea.rating)}</span>
@@ -121,8 +125,19 @@ function IdeaCard({ idea }: { idea: Idea }) {
 
       <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono text-xs" style={{ color: "var(--ink-2)" }}>
         {idea.position_size_pct != null && <span>size {idea.position_size_pct}%</span>}
-        {idea.price_at_signal != null && <span>signal @ {idea.price_at_signal}</span>}
-        {idea.close_price != null && <span>closed @ {idea.close_price}</span>}
+        {idea.price_at_signal != null && (
+          <span>signal @ {formatPrice(idea.asset_class, idea.ticker, idea.price_at_signal)}</span>
+        )}
+        {hasPips(idea.asset_class) && idea.price_at_signal != null && idea.stop_loss != null && (
+          <span>
+            stop {pipDistance(idea.asset_class!, idea.ticker, idea.price_at_signal, idea.stop_loss)} pips
+            {idea.take_profit != null &&
+              ` · target ${pipDistance(idea.asset_class!, idea.ticker, idea.price_at_signal, idea.take_profit)} pips`}
+          </span>
+        )}
+        {idea.close_price != null && (
+          <span>closed @ {formatPrice(idea.asset_class, idea.ticker, idea.close_price)}</span>
+        )}
       </div>
 
       <button
@@ -211,7 +226,7 @@ export default function IdeasPage() {
       ) : (
         items.map((idea) => <IdeaCard key={idea.id} idea={idea} />)
       )}
-      <Disclaimer />
+      <Disclaimer leverage={items.some((i) => hasPips(i.asset_class))} />
     </div>
   );
 }

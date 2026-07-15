@@ -104,8 +104,40 @@ class RealRunner:
         "equity": None, "index": None, "option": None,
     }
 
-    def _build_graph(self, asset_class: str = "equity"):
+    # Central-bank / macro query fragments per currency (FX-A news context)
+    CURRENCY_MACRO = {
+        "USD": ["Federal Reserve interest rate policy", "US CPI inflation", "US nonfarm payrolls"],
+        "EUR": ["ECB interest rate policy", "eurozone CPI inflation", "eurozone PMI"],
+        "GBP": ["Bank of England rate policy", "UK CPI inflation"],
+        "JPY": ["Bank of Japan policy", "Japan inflation yield curve control"],
+        "CHF": ["Swiss National Bank policy"],
+        "AUD": ["RBA rate policy", "Australia CPI"],
+        "NZD": ["RBNZ rate policy"],
+        "CAD": ["Bank of Canada rate policy", "Canada CPI"],
+    }
+    METAL_MACRO = ["US real yields", "DXY dollar index", "safe haven gold flows"]
+
+    def _class_news_queries(self, asset_class: str, ticker: str) -> list[str]:
+        symbol = ticker.upper().rstrip("+")
+        if asset_class == "fx" and len(symbol) >= 6:
+            base, quote = symbol[:3], symbol[3:6]
+            queries = [f"{base}/{quote} exchange rate outlook",
+                       f"{base} {quote} rate differential"]
+            for ccy in (base, quote):
+                queries += self.CURRENCY_MACRO.get(ccy, [])
+            return queries
+        if asset_class == "metal":
+            return [f"{symbol[:3]} spot price outlook", *self.METAL_MACRO]
+        if asset_class == "crypto":
+            return [f"{symbol} outlook", "bitcoin ETF flows", "crypto regulation"]
+        return []
+
+    def _build_graph(self, asset_class: str = "equity", ticker: str = ""):
         from tradingagents.graph.trading_graph import TradingAgentsGraph
+
+        from .patches import apply_engine_patches
+
+        apply_engine_patches()  # idempotent; fx-precision fix (docs/engine-patches.md)
 
         selected = self.CLASS_SELECTED_ANALYSTS.get(
             asset_class, self.CLASS_SELECTED_ANALYSTS["equity"]
@@ -114,6 +146,11 @@ class RealRunner:
         config = dict(self.config)
         if benchmark:
             config["benchmark_ticker"] = benchmark
+        extra_queries = self._class_news_queries(asset_class, ticker)
+        if extra_queries:
+            config["global_news_queries"] = [
+                *config.get("global_news_queries", []), *extra_queries,
+            ]
         return TradingAgentsGraph(selected_analysts=selected, config=config)
 
     async def run(
@@ -130,7 +167,7 @@ class RealRunner:
                 if config.get(key):
                     self.config[key] = config[key]
         self.config.update(clean_run_config(config))
-        ta = await asyncio.to_thread(self._build_graph, asset_class)
+        ta = await asyncio.to_thread(self._build_graph, asset_class, ticker)
 
         yield EngineEvent(
             event="analysis.started",
@@ -153,6 +190,13 @@ class RealRunner:
         instrument_context = await asyncio.to_thread(
             ta.resolve_instrument_context, ticker
         )
+        if asset_class == "option":
+            from .options import build_option_context, parse_occ
+
+            spec = parse_occ(ticker)
+            if spec:
+                option_context = await asyncio.to_thread(build_option_context, spec)
+                instrument_context = f"{instrument_context}\n\n{option_context}".strip()
         init_state = ta.propagator.create_initial_state(
             ticker,
             trade_date,

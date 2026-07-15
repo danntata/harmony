@@ -13,6 +13,7 @@ def _serialize(s: Signal) -> dict:
         "id": str(s.id),
         "analysis_id": str(s.analysis_id),
         "ticker": s.ticker,
+        "asset_class": s.asset_class,
         "direction": s.direction,
         "rating": s.rating,
         "confidence": float(s.confidence) if s.confidence is not None else None,

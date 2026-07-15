@@ -102,7 +102,9 @@
       "WebSearch",
       "Bash(.venv/bin/python -m pytest packages/core/tests/test_instruments_unit.py -q)",
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py::test_conviction_verdict_creates_active_idea -q --tb=short)",
-      "Bash(git commit -q -m 'fx-a\\(1/2\\): asset-class foundation — classifier, pip math, per-class profiles & benchmarks *)"
+      "Bash(git commit -q -m 'fx-a\\(1/2\\): asset-class foundation — classifier, pip math, per-class profiles & benchmarks *)",
+      "Bash(.venv/bin/python -m pytest packages/engine/tests packages/core/tests apps/api/tests -q)",
+      "Bash(git commit -q -m 'fx-a\\(2/2\\): precision patch, spot gold, macro context, options, class-aware UI *)"
     ]
   }
 }

@@ -65,6 +65,30 @@ def test_fx_profile_graph_omits_fundamentals():
     assert not unmapped, f"fx-profile nodes missing from NODE_AGENTS: {unmapped}"
 
 
+def test_precision_patch_contract():
+    """PATCH 1 (docs/engine-patches.md): the patched fetch must exist and the
+    class-decimal logic must match harmony_core.instruments."""
+    from tradingagents.dataflows import y_finance
+
+    assert hasattr(y_finance, "get_YFin_data_online"), (
+        "upstream renamed get_YFin_data_online — revisit PATCH 1"
+    )
+
+    from harmony_engine.patches import _class_decimals
+
+    assert _class_decimals("EURUSD") == 5
+    assert _class_decimals("USDJPY") == 3
+    assert _class_decimals("EURUSD=X") == 5
+    assert _class_decimals("XAUUSD") == 2
+    assert _class_decimals("AAPL") == 2
+
+    # keep the engine-local copy in lockstep with the core module
+    from harmony_core.instruments import decimals_for
+
+    for sym in ("EURUSD", "USDJPY", "GBPJPY", "XAUUSD", "AAPL"):
+        assert _class_decimals(sym) == decimals_for(sym), f"drift on {sym}"
+
+
 def test_propagate_private_api_still_exists(compiled_graph):
     """RealRunner replicates propagate()'s pre/post steps; fail fast if they move."""
     for attr in ("_resolve_pending_entries", "memory_log", "propagator", "_log_state",

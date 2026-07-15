@@ -50,6 +50,7 @@ services:
       TENANT_CONCURRENT_ANALYSES: ${TENANT_CONCURRENT_ANALYSES:-3}
       # dev default = base64("0"*32); any real deployment must set its own
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=}
+      TWELVEDATA_API_KEY: ${TWELVEDATA_API_KEY:-}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
     ports:
       - "8000:8000"
@@ -79,6 +80,8 @@ services:
       TRADINGAGENTS_CACHE_DIR: /engine-state/cache # checkpoints live here
       TRADINGAGENTS_MEMORY_LOG_PATH: /engine-state/memory/trading_memory.md
       ALPHA_VANTAGE_API_KEY: ${ALPHA_VANTAGE_API_KEY:-}
+      TWELVEDATA_API_KEY: ${TWELVEDATA_API_KEY:-}
+      FRED_API_KEY: ${FRED_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # Notifications

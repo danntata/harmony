@@ -18,26 +18,38 @@ CACHE_TTL = 900  # 15 min
 CANDLE_DAYS = 180
 
 
+# Class-plausible stub ranges — keep in sync with engine runner.CLASS_PRICING
+_STUB_RANGES = {
+    "fx": (0.65, 1.60), "metal": (1850.0, 2450.0), "crypto": (18000.0, 85000.0),
+    "index": (3800.0, 6200.0), "equity": (20.0, 480.0), "option": (0.5, 40.0),
+}
+
+
 def stub_candles(ticker: str, days: int = CANDLE_DAYS) -> list[dict]:
-    """Deterministic random walk per ticker — dev/no-key mode."""
+    """Deterministic random walk per ticker — dev/no-key mode. Class-aware so
+    FX charts and FX signal levels live on the same price scale (FX-A)."""
+    from .instruments import classify, decimals_for
+
+    lo, hi = _STUB_RANGES.get(classify(ticker), _STUB_RANGES["equity"])
+    dp = decimals_for(ticker)
     rng = random.Random(f"candles:{ticker}")
-    price = rng.uniform(20, 480)
+    price = rng.uniform(lo, hi)
     out = []
     day = date.today() - timedelta(days=days)
     while day <= date.today():
         if day.weekday() < 5:
             drift = rng.gauss(0.0004, 0.018)
             o = price
-            c = max(1.0, o * math.exp(drift))
-            hi = max(o, c) * (1 + abs(rng.gauss(0, 0.006)))
-            lo = min(o, c) * (1 - abs(rng.gauss(0, 0.006)))
+            c = max(lo * 0.5, o * math.exp(drift))
+            wick_hi = max(o, c) * (1 + abs(rng.gauss(0, 0.006)))
+            wick_lo = min(o, c) * (1 - abs(rng.gauss(0, 0.006)))
             out.append(
                 {
                     "time": day.isoformat(),
-                    "open": round(o, 2),
-                    "high": round(hi, 2),
-                    "low": round(lo, 2),
-                    "close": round(c, 2),
+                    "open": round(o, dp),
+                    "high": round(wick_hi, dp),
+                    "low": round(wick_lo, dp),
+                    "close": round(c, dp),
                 }
             )
             price = c
@@ -75,8 +87,37 @@ async def _alpha_vantage_candles(ticker: str, key: str) -> list[dict] | None:
     return out
 
 
+async def _twelvedata_candles(ticker: str, key: str) -> list[dict] | None:
+    """Daily spot candles for FX/metal pairs (EURUSD → EUR/USD) — the genuine
+    spot feed for XAU/XAG rather than the COMEX futures proxy (FX-A)."""
+    pair = f"{ticker[:3]}/{ticker[3:6]}"
+    async with httpx.AsyncClient(timeout=15) as client:
+        res = await client.get(
+            "https://api.twelvedata.com/time_series",
+            params={"symbol": pair, "interval": "1day",
+                    "outputsize": CANDLE_DAYS, "apikey": key},
+        )
+    if res.status_code != 200:
+        return None
+    values = res.json().get("values") or []
+    if not values:
+        return None
+    return [
+        {
+            "time": v["datetime"][:10],
+            "open": float(v["open"]),
+            "high": float(v["high"]),
+            "low": float(v["low"]),
+            "close": float(v["close"]),
+        }
+        for v in reversed(values)
+    ]
+
+
 async def get_candles(redis, ticker: str) -> dict:
-    """Returns {"source": "alpha_vantage"|"stub"|"cache", "candles": [...]}"""
+    """Returns {"source": "twelvedata"|"alpha_vantage"|"stub"|"cache", "candles": [...]}"""
+    from .instruments import classify
+
     cache_key = f"candles:{ticker}"
     cached = await redis.get(cache_key)
     if cached:
@@ -84,15 +125,26 @@ async def get_candles(redis, ticker: str) -> dict:
         payload["source"] = "cache"
         return payload
 
-    key = os.environ.get("ALPHA_VANTAGE_API_KEY", "")
     candles = None
-    if key:
+    source = "stub"
+    asset_class = classify(ticker)
+    td_key = os.environ.get("TWELVEDATA_API_KEY", "")
+    if asset_class in ("fx", "metal") and td_key:
         try:
-            candles = await _alpha_vantage_candles(ticker, key)
-        except Exception:  # noqa: BLE001 — any provider hiccup falls back to stub
+            candles = await _twelvedata_candles(ticker, td_key)
+            source = "twelvedata"
+        except Exception:  # noqa: BLE001
             candles = None
+    if candles is None and asset_class in ("equity", "index"):
+        av_key = os.environ.get("ALPHA_VANTAGE_API_KEY", "")
+        if av_key:
+            try:
+                candles = await _alpha_vantage_candles(ticker, av_key)
+                source = "alpha_vantage"
+            except Exception:  # noqa: BLE001 — any provider hiccup falls back to stub
+                candles = None
     payload = (
-        {"source": "alpha_vantage", "candles": candles}
+        {"source": source, "candles": candles}
         if candles
         else {"source": "stub", "candles": stub_candles(ticker)}
     )

@@ -2,7 +2,9 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import AssetBadge from "../../../components/AssetBadge";
 import Disclaimer from "../../../components/Disclaimer";
+import { AssetClass, hasPips } from "../../../lib/instruments";
 import PriceChart from "../../../components/PriceChart";
 import { API, authFetch, getToken } from "../../../lib/auth";
 
@@ -18,6 +20,7 @@ type Decision = {
 
 type ReportFull = {
   analysis_id: string;
+  asset_class?: AssetClass;
   trade_date: string;
   created_at: string;
   decision: Decision;
@@ -115,6 +118,7 @@ export default function ResearchPage() {
     <div className="flex flex-col gap-5">
       <div className="glass flex flex-wrap items-center gap-4 px-5 py-3">
         <h1 className="font-display text-2xl font-semibold">{ticker}</h1>
+        <AssetBadge assetClass={latest?.asset_class} />
         <button
           type="button"
           onClick={toggleWatch}
@@ -146,7 +150,7 @@ export default function ResearchPage() {
       </div>
 
       <div className="glass p-4">
-        <PriceChart ticker={ticker} />
+        <PriceChart ticker={ticker} assetClass={latest?.asset_class} />
       </div>
 
       {!loaded ? (
@@ -263,7 +267,7 @@ export default function ResearchPage() {
         </section>
       )}
 
-      <Disclaimer />
+      <Disclaimer leverage={hasPips(latest?.asset_class)} />
     </div>
   );
 }

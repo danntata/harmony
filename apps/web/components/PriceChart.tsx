@@ -3,6 +3,7 @@
 import { CandlestickSeries, ColorType, createChart } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
 import { authFetch } from "../lib/auth";
+import { AssetClass, decimalsFor, pipSize } from "../lib/instruments";
 
 type Candle = { time: string; open: number; high: number; low: number; close: number };
 
@@ -14,7 +15,7 @@ function cssVar(name: string, fallback: string): string {
   );
 }
 
-export default function PriceChart({ ticker }: { ticker: string }) {
+export default function PriceChart({ ticker, assetClass }: { ticker: string; assetClass?: AssetClass }) {
   const ref = useRef<HTMLDivElement>(null);
   const [source, setSource] = useState<string | null>(null);
 
@@ -35,7 +36,13 @@ export default function PriceChart({ ticker }: { ticker: string }) {
       rightPriceScale: { borderVisible: false },
       timeScale: { borderVisible: false },
     });
+    const cls = assetClass ?? "equity";
     const series = chart.addSeries(CandlestickSeries, {
+      priceFormat: {
+        type: "price",
+        precision: decimalsFor(cls, ticker),
+        minMove: pipSize(cls, ticker) / 10,
+      },
       upColor: cssVar("--gain", "#2e7d5b"),
       downColor: cssVar("--loss", "#a63d40"),
       wickUpColor: cssVar("--gain", "#2e7d5b"),
@@ -64,7 +71,7 @@ export default function PriceChart({ ticker }: { ticker: string }) {
       window.removeEventListener("resize", onResize);
       chart.remove();
     };
-  }, [ticker]);
+  }, [ticker, assetClass]);
 
   return (
     <div>

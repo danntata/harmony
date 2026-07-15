@@ -51,8 +51,14 @@ def _coherent_long(levels: dict) -> bool:
         return False
 
 
-def derive_levels(direction: str, proposal: dict, price: float) -> dict:
-    """Trader proposal levels when coherent for the direction; else fallback."""
+def derive_levels(
+    direction: str, proposal: dict, price: float, symbol: str = ""
+) -> dict:
+    """Trader proposal levels when coherent for the direction; else fallback.
+    Fallback arithmetic rounds at the instrument's precision (5dp FX — FX-A)."""
+    from .instruments import decimals_for
+
+    dp = decimals_for(symbol) if symbol else 4
     zone = proposal.get("entry_zone") or [None, None]
     levels = {
         "entry_low": zone[0],
@@ -65,16 +71,16 @@ def derive_levels(direction: str, proposal: dict, price: float) -> dict:
     if direction == "sell":
         # Mirror the long-side fallback below the market.
         return {
-            "entry_low": round(price * (2 - FALLBACK["entry_high"]), 4),
-            "entry_high": round(price * (2 - FALLBACK["entry_low"]), 4),
-            "stop_loss": round(price * (2 - FALLBACK["stop"]), 4),
-            "take_profit": round(price * (2 - FALLBACK["target"]), 4),
+            "entry_low": round(price * (2 - FALLBACK["entry_high"]), dp),
+            "entry_high": round(price * (2 - FALLBACK["entry_low"]), dp),
+            "stop_loss": round(price * (2 - FALLBACK["stop"]), dp),
+            "take_profit": round(price * (2 - FALLBACK["target"]), dp),
         }
     return {
-        "entry_low": round(price * FALLBACK["entry_low"], 4),
-        "entry_high": round(price * FALLBACK["entry_high"], 4),
-        "stop_loss": round(price * FALLBACK["stop"], 4),
-        "take_profit": round(price * FALLBACK["target"], 4),
+        "entry_low": round(price * FALLBACK["entry_low"], dp),
+        "entry_high": round(price * FALLBACK["entry_high"], dp),
+        "stop_loss": round(price * FALLBACK["stop"], dp),
+        "take_profit": round(price * FALLBACK["target"], dp),
     }
 
 
@@ -100,7 +106,7 @@ async def create_signal_from_report(
         return None
     proposal = (report.sections or {}).get("proposal") or {}
     levels = (
-        derive_levels(direction, proposal, price)
+        derive_levels(direction, proposal, price, report.ticker)
         if direction != "watch"
         else {"entry_low": None, "entry_high": None, "stop_loss": None, "take_profit": None}
     )

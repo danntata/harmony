@@ -15,6 +15,7 @@ def _serialize(report: Report, full: bool = True) -> dict:
         "id": str(report.id),
         "analysis_id": str(report.analysis_id),
         "ticker": report.ticker,
+        "asset_class": report.asset_class,
         "trade_date": report.trade_date.isoformat(),
         "decision": report.decision,
         "created_at": report.created_at.isoformat(),
