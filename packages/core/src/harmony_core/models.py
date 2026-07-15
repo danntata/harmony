@@ -116,6 +116,7 @@ class Analysis(Base):
         ForeignKey("users.id", ondelete="SET NULL"), default=None
     )
     ticker: Mapped[str] = mapped_column(String(20))
+    asset_class: Mapped[str] = mapped_column(String(10), default="equity", index=True)
     trade_date: Mapped[date] = mapped_column(Date)
     status: Mapped[str] = mapped_column(String(20), default="queued")
     current_node: Mapped[str | None] = mapped_column(String(50), default=None)
@@ -164,6 +165,7 @@ class Report(Base):
     )
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
     ticker: Mapped[str] = mapped_column(String(20), index=True)
+    asset_class: Mapped[str] = mapped_column(String(10), default="equity", index=True)
     trade_date: Mapped[date] = mapped_column(Date)
     sections: Mapped[dict] = mapped_column(JSONB, default=dict)
     decision: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -270,6 +272,7 @@ class Signal(Base):
         ForeignKey("analyses.id", ondelete="CASCADE"), unique=True
     )
     ticker: Mapped[str] = mapped_column(String(20), index=True)
+    asset_class: Mapped[str] = mapped_column(String(10), default="equity", index=True)
     direction: Mapped[str] = mapped_column(String(10))  # buy|sell|watch
     rating: Mapped[int] = mapped_column(Integer)
     confidence: Mapped[float | None] = mapped_column(Numeric(4, 3), default=None)

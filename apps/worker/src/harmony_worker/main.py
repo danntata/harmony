@@ -151,6 +151,7 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             log.warning("analysis %s not found for tenant %s, skipping", analysis_id, tenant_id)
             return
         ticker, trade_date = analysis.ticker, analysis.trade_date
+        asset_class = analysis.asset_class
         owner_id = analysis.user_id
         # Tenant admin config first; the user's per-run snapshot (allowlisted
         # at the API) wins where both set a key (e.g. debate rounds).
@@ -169,6 +170,7 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
                 else {}
             ),
             **(analysis.config_snapshot or {}),
+            "asset_class": analysis.asset_class,
         }
 
     await _set_status(ctx, tid, aid, status="running", started_at=utcnow())
@@ -193,6 +195,7 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
                 analysis_id=aid,
                 tenant_id=tid,
                 ticker=ticker,
+                asset_class=asset_class,
                 trade_date=trade_date,
                 sections=report.sections,
                 decision=report.decision,

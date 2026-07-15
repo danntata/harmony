@@ -71,6 +71,49 @@ def test_run_config_allowlist_clamps():
     }
 
 
+def _collect_with_config(ticker, config):
+    async def go():
+        return [
+            e async for e in StubRunner(speed=0).run(ticker, "2026-07-15", config=config)
+        ]
+
+    return asyncio.run(go())
+
+
+def test_fx_run_never_invokes_fundamentals():
+    # FX-A DoD: an EURUSD run never invokes the Fundamentals Analyst
+    events = _collect_with_config("EURUSD", {"asset_class": "fx"})
+    started = {e.data["agent"] for e in events if e.event == "agent.started"}
+    assert "fundamentals" not in started
+    assert {"technical", "news", "sentiment"} <= started
+    # equity keeps the full team, unchanged
+    events = _collect_with_config("AAPL", {"asset_class": "equity"})
+    started = {e.data["agent"] for e in events if e.event == "agent.started"}
+    assert "fundamentals" in started
+
+
+def test_fx_prices_carry_five_decimals():
+    # FX-A DoD guard: 1.08523, never 1.09
+    events = _collect_with_config("EURUSD", {"asset_class": "fx"})
+    proposal = next(e.data["trader"] for e in events if e.event == "trade.proposal")
+    for value in (proposal["stop_loss"], proposal["take_profit"], *proposal["entry_zone"]):
+        assert value < 2.0, "FX stub price out of pair range"
+        assert round(value, 2) != value or str(value).endswith("0"), (
+            f"{value} looks 2dp-rounded — the round(2) regression is back"
+        )
+    # levels must stay coherent for a long after 5dp math
+    assert proposal["stop_loss"] < proposal["entry_zone"][0] <= proposal["entry_zone"][1] < proposal["take_profit"]
+
+
+def test_metal_and_crypto_price_ranges():
+    events = _collect_with_config("XAUUSD", {"asset_class": "metal"})
+    proposal = next(e.data["trader"] for e in events if e.event == "trade.proposal")
+    assert 1500 < proposal["take_profit"] < 3000
+    events = _collect_with_config("BTCUSD", {"asset_class": "crypto"})
+    proposal = next(e.data["trader"] for e in events if e.event == "trade.proposal")
+    assert proposal["take_profit"] > 15000
+
+
 def test_deterministic_per_ticker_and_date():
     a = [(e.event, e.data) for e in _collect()]
     b = [(e.event, e.data) for e in _collect()]

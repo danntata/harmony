@@ -98,7 +98,11 @@
       "Bash(bash \"/private/tmp/claude-501/-Users-x-Desktop-hedgefund/dbaafd62-6d21-4798-bd22-8bcb427635ae/scratchpad/chaos.sh\")",
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py::test_conviction_verdict_creates_active_idea -q --tb=line)",
       "Bash(chmod +x scripts/chaos.sh)",
-      "Bash(git commit -q -m 'phase-12: hardening & compliance *)"
+      "Bash(git commit -q -m 'phase-12: hardening & compliance *)",
+      "WebSearch",
+      "Bash(.venv/bin/python -m pytest packages/core/tests/test_instruments_unit.py -q)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py::test_conviction_verdict_creates_active_idea -q --tb=short)",
+      "Bash(git commit -q -m 'fx-a\\(1/2\\): asset-class foundation — classifier, pip math, per-class profiles & benchmarks *)"
     ]
   }
 }

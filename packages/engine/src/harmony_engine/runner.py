@@ -39,6 +39,29 @@ def get_runner(mode: str | None = None) -> Runner:
 
 ANALYSTS = ("fundamentals", "sentiment", "news", "technical")
 
+# Per-asset-class analyst profiles (FX-A): fundamentals make no sense on a
+# currency pair; equities keep the full team. Mirrors the real engine's
+# selected_analysts mapping in real.py — keep the two in sync.
+CLASS_ANALYSTS: dict[str, tuple[str, ...]] = {
+    "fx": ("technical", "news", "sentiment"),
+    "metal": ("technical", "news", "sentiment"),
+    "index": ("technical", "news", "sentiment"),
+    "crypto": ("technical", "news", "sentiment"),
+    "equity": ANALYSTS,
+    "option": ANALYSTS,
+}
+
+# Plausible stub price ranges + precision per class (authoritative math lives
+# in harmony_core.instruments; the stub only needs class-consistent numbers).
+CLASS_PRICING = {
+    "fx": {"lo": 0.65, "hi": 1.60, "dp": 5, "stop_pct": 0.006, "target_pct": 0.012},
+    "metal": {"lo": 1850.0, "hi": 2450.0, "dp": 2, "stop_pct": 0.012, "target_pct": 0.025},
+    "crypto": {"lo": 18000.0, "hi": 85000.0, "dp": 2, "stop_pct": 0.05, "target_pct": 0.11},
+    "index": {"lo": 3800.0, "hi": 6200.0, "dp": 2, "stop_pct": 0.02, "target_pct": 0.04},
+    "equity": {"lo": 20.0, "hi": 500.0, "dp": 2, "stop_pct": 0.06, "target_pct": 0.11},
+    "option": {"lo": 0.5, "hi": 40.0, "dp": 2, "stop_pct": 0.25, "target_pct": 0.6},
+}
+
 _REASONING = {
     "fundamentals": [
         "Pulling the last four quarterly filings; revenue growth is accelerating while ",
@@ -87,8 +110,11 @@ class StubRunner:
     ) -> AsyncIterator[EngineEvent]:
         overrides = clean_run_config(config)
         rounds = overrides.get("max_debate_rounds", 2)
+        asset_class = (config or {}).get("asset_class", "equity")
+        pricing = CLASS_PRICING.get(asset_class, CLASS_PRICING["equity"])
+        analysts = CLASS_ANALYSTS.get(asset_class, ANALYSTS)
         rng = random.Random(f"{ticker}:{trade_date}")
-        price = round(rng.uniform(20, 500), 2)
+        price = round(rng.uniform(pricing["lo"], pricing["hi"]), pricing["dp"])
         bullish = rng.random() > 0.35
 
         yield EngineEvent(
@@ -103,8 +129,9 @@ class StubRunner:
             },
         )
 
-        # ── Analyst team (parallel upstream; sequential is fine for the stub)
-        for agent in ANALYSTS:
+        # ── Analyst team (parallel upstream; sequential is fine for the stub;
+        # per-class profile — FX/metal/crypto runs never invoke fundamentals)
+        for agent in analysts:
             yield EngineEvent(event="agent.started", data={"agent": agent, "team": "analyst"})
             await self._beat()
             for delta in _REASONING[agent]:
@@ -150,13 +177,15 @@ class StubRunner:
         for delta in _REASONING["trader"]:
             await self._beat(0.5)
             yield EngineEvent(event="agent.reasoning", data={"agent": "trader", "delta": delta})
+        dp = pricing["dp"]
+        stop_off, target_off = pricing["stop_pct"], pricing["target_pct"]
         proposal = TradeProposal(
             direction="buy" if bullish else "sell",
             timing="staged entry over 2 sessions",
             magnitude_pct=round(rng.uniform(2, 6), 1),
-            entry_zone=(round(price * 0.97, 2), round(price * 1.0, 2)),
-            stop_loss=round(price * 0.94, 2),
-            take_profit=round(price * 1.11, 2),
+            entry_zone=(round(price * (1 - stop_off / 2), dp), round(price, dp)),
+            stop_loss=round(price * (1 - stop_off), dp),
+            take_profit=round(price * (1 + target_off), dp),
         )
         yield EngineEvent(event="trade.proposal", data={"trader": proposal.model_dump()})
         yield EngineEvent(event="agent.completed", data={"agent": "trader", "summary": ""})

@@ -41,8 +41,15 @@ def _serialize(s: Signal) -> dict:
 
 
 @router.get("/ideas")
-async def list_ideas(session: TenantSession, status: str = "active", limit: int = 50):
+async def list_ideas(
+    session: TenantSession,
+    status: str = "active",
+    limit: int = 50,
+    ticker: str | None = None,
+):
     query = select(Signal).limit(min(limit, 200))
+    if ticker:
+        query = query.where(Signal.ticker == ticker.upper().strip())
     if status == "active":
         query = query.where(Signal.status == "active").order_by(
             Signal.confidence.desc().nulls_last(), Signal.created_at.desc()

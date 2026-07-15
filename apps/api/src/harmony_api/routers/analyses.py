@@ -6,6 +6,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from harmony_core.instruments import classify
 from harmony_core.models import Analysis
 
 from ..deps import Auth, TenantSession
@@ -25,6 +26,7 @@ def _serialize(a: Analysis) -> dict:
     return {
         "id": str(a.id),
         "ticker": a.ticker,
+        "asset_class": a.asset_class,
         "trade_date": a.trade_date.isoformat(),
         "status": a.status,
         "current_node": a.current_node,
@@ -43,10 +45,12 @@ async def create_analysis(
     await check_user_daily_limit(request.app.state.redis, auth.user_id)
     await check_tenant_concurrency(session, auth.tenant_id)
 
+    ticker = body.ticker.upper().strip().rstrip("+")
     analysis = Analysis(
         tenant_id=auth.tenant_id,
         user_id=auth.user_id,
-        ticker=body.ticker.upper().strip(),
+        ticker=ticker,
+        asset_class=classify(ticker),
         trade_date=body.trade_date or date.today(),
         config_snapshot=(
             {"max_debate_rounds": body.max_debate_rounds}

@@ -109,6 +109,7 @@ async def create_signal_from_report(
         tenant_id=report.tenant_id,
         analysis_id=report.analysis_id,
         ticker=report.ticker,
+        asset_class=report.asset_class,
         direction=direction,
         rating=rating,
         confidence=confidence,
@@ -125,16 +126,19 @@ async def create_signal_from_report(
 
 
 async def _set_alpha(redis, signal: Signal) -> None:
-    """Alpha vs SPY over the signal's lifetime (docs/07 module 7)."""
-    from .market import alpha_for, spy_move_between
+    """Alpha vs the instrument-class benchmark over the signal's lifetime
+    (FX/metals grade raw; crypto vs BTC; equities vs SPY — FX-A)."""
+    from .market import alpha_for, benchmark_for, benchmark_move_between
 
     if signal.realized_move_pct is None or signal.closed_at is None:
         return
-    spy = await spy_move_between(redis, signal.created_at, signal.closed_at)
-    if spy is not None:
-        signal.alpha_vs_spy = alpha_for(
-            signal.direction, float(signal.realized_move_pct), spy
-        )
+    benchmark = benchmark_for(signal.asset_class or "equity")
+    move = await benchmark_move_between(
+        redis, benchmark, signal.created_at, signal.closed_at
+    )
+    signal.alpha_vs_spy = alpha_for(
+        signal.direction, float(signal.realized_move_pct), move
+    )
 
 
 def _close(signal: Signal, status: str, price: float, now: datetime) -> None:

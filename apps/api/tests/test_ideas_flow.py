@@ -113,7 +113,8 @@ def test_conviction_verdict_creates_active_idea():
     token = _register()
     ticker = _conviction_ticker("CV")
     _run(token, ticker)
-    _, body = _req("GET", "/v1/ideas?status=active", token)
+    # filter by ticker: the shared dev tenant accumulates signals across runs
+    _, body = _req("GET", f"/v1/ideas?status=active&ticker={ticker}", token)
     idea = next((i for i in body["items"] if i["ticker"] == ticker), None)
     assert idea is not None
     assert idea["direction"] == "buy" and idea["rating"] >= 4

@@ -85,10 +85,36 @@ class RealRunner:
         config["checkpoint_enabled"] = False
         self.config = config
 
-    def _build_graph(self):
+    # Per-class analyst profiles (FX-A) — keep in sync with runner.CLASS_ANALYSTS.
+    # Framework analyst names: market=technical, social=sentiment.
+    CLASS_SELECTED_ANALYSTS: dict[str, tuple[str, ...]] = {
+        "fx": ("market", "news", "social"),
+        "metal": ("market", "news", "social"),
+        "index": ("market", "news", "social"),
+        "crypto": ("market", "news", "social"),
+        "equity": ("market", "social", "news", "fundamentals"),
+        "option": ("market", "social", "news", "fundamentals"),
+    }
+    # Per-class reflection benchmark (framework's benchmark_ticker override,
+    # verified key in DEFAULT_CONFIG). FX/metals grade vs DXY per the FX-A
+    # spec — an XAUUSD reflection must never reference SPY. None = leave the
+    # framework's suffix-map auto-detection alone (equities).
+    CLASS_BENCHMARK: dict[str, str | None] = {
+        "fx": "DX-Y.NYB", "metal": "DX-Y.NYB", "crypto": "BTC-USD",
+        "equity": None, "index": None, "option": None,
+    }
+
+    def _build_graph(self, asset_class: str = "equity"):
         from tradingagents.graph.trading_graph import TradingAgentsGraph
 
-        return TradingAgentsGraph(config=self.config)
+        selected = self.CLASS_SELECTED_ANALYSTS.get(
+            asset_class, self.CLASS_SELECTED_ANALYSTS["equity"]
+        )
+        benchmark = self.CLASS_BENCHMARK.get(asset_class)
+        config = dict(self.config)
+        if benchmark:
+            config["benchmark_ticker"] = benchmark
+        return TradingAgentsGraph(selected_analysts=selected, config=config)
 
     async def run(
         self, ticker: str, trade_date: str, config: dict | None = None
@@ -97,12 +123,14 @@ class RealRunner:
 
         # Trusted keys come from the tenant's admin-set LLM config (worker
         # merges them in); the user-facing allowlist stays clean_run_config.
+        asset_class = "equity"
         if config:
+            asset_class = config.get("asset_class", "equity")
             for key in ("llm_provider", "deep_think_llm", "quick_think_llm"):
                 if config.get(key):
                     self.config[key] = config[key]
         self.config.update(clean_run_config(config))
-        ta = await asyncio.to_thread(self._build_graph)
+        ta = await asyncio.to_thread(self._build_graph, asset_class)
 
         yield EngineEvent(
             event="analysis.started",

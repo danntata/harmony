@@ -143,12 +143,36 @@ async def earnings_calendar(redis, watchlist: set[str]) -> dict:
     }
 
 
-async def spy_move_between(redis, start: datetime, end: datetime) -> float | None:
-    candles = (await get_candles(redis, "SPY")).get("candles") or []
+# Per-asset-class benchmarks (FX-A): FX/metals grade on raw return — "alpha
+# vs SPY" is meaningless for a currency pair; crypto benchmarks against BTC.
+CLASS_BENCHMARKS: dict[str, str | None] = {
+    "fx": None,
+    "metal": None,
+    "crypto": "BTC-USD",
+    "equity": "SPY",
+    "index": "SPY",
+    "option": "SPY",
+}
+
+
+def benchmark_for(asset_class: str) -> str | None:
+    return CLASS_BENCHMARKS.get(asset_class, "SPY")
+
+
+async def benchmark_move_between(
+    redis, benchmark: str | None, start: datetime, end: datetime
+) -> float:
+    if benchmark is None:
+        return 0.0  # raw-return grading: benchmark contribution is zero
+    candles = (await get_candles(redis, benchmark)).get("candles") or []
     window = [c for c in candles if start.date().isoformat() <= c["time"] <= end.date().isoformat()]
     if len(window) < 2:
         return 0.0  # same-day close: benchmark flat
     return round(_pct(window[0]["close"], window[-1]["close"]), 4)
+
+
+async def spy_move_between(redis, start: datetime, end: datetime) -> float | None:
+    return await benchmark_move_between(redis, "SPY", start, end)
 
 
 def alpha_for(direction: str, realized_move_pct: float, spy_move_pct: float) -> float:
