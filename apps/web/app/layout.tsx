@@ -78,7 +78,10 @@ export default async function RootLayout({
           style={{ color: "var(--ink-3)" }}
         >
           {theme.brand_name} produces research and analysis. It does not provide
-          investment advice.
+          investment advice.{" "}
+          <a href="/legal" className="underline">
+            Legal & disclosures
+          </a>
         </footer>
       </body>
     </html>

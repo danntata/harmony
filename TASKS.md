@@ -157,11 +157,12 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ## Phase 12 — Hardening & compliance
 
-- [ ] Security pass: dependency audit in CI (pip-audit, npm audit, fail on high), secret scanning, CSP + security headers on web, API fuzz of auth/tenant boundaries.
-- [ ] GDPR: user data export endpoint (JSON bundle), account deletion flow (cascade or anonymize decisions), data-retention config per tenant.
-- [ ] Broker-adjacent guardrails: confirm zero order-execution code paths; disclaimers audited on every recommendation surface; add `/legal` page templated per tenant.
-- [ ] Load test: 50 concurrent stub analyses + 500 SSE subscribers on a laptop-class box; fix backpressure issues (event batching, replay pagination).
-- [ ] Chaos check: kill each service under load, verify graceful degradation + recovery (worker resume from Phase 1, SSE reconnect replay).
+- [x] Security pass: dependency audit in CI (pip-audit, npm audit, fail on high), secret scanning, CSP + security headers on web, API fuzz of auth/tenant boundaries. *(gitleaks + pip-audit + pnpm audit CI jobs; CSP/security headers on web+api verified by tests; OpenAPI-driven authz sweep — caught and fixed one anonymous endpoint (vapid-public-key); malformed/alg=none tokens rejected)*
+- [x] TOTP MFA (moved here from Phase 2): enroll/enable/disable endpoints, login requires code when enabled, settings UI. **DoD:** login without code → 401 mfa_required; with valid TOTP → token. *(pyotp; secret AES-GCM at rest; full-cycle test green)*
+- [x] GDPR: user data export endpoint (JSON bundle), account deletion flow (cascade or anonymize decisions), data-retention config per tenant. *(export-v1 bundle; delete = FK cascade + analyses anonymized + JWT revocation via Redis denylist — revoked-token test green; retention_days on tenant_settings + nightly purge cron; Settings → Security UI)*
+- [x] Broker-adjacent guardrails: confirm zero order-execution code paths; disclaimers audited on every recommendation surface; add `/legal` page templated per tenant. *(OpenAPI sweep asserts no order/execute/transfer-shaped routes; disclaimer asserted in served HTML; tenant-branded /legal linked from the global footer)*
+- [x] Load test: 50 concurrent stub analyses + 500 SSE subscribers on a laptop-class box; fix backpressure issues (event batching, replay pagination). *(scripts/loadtest.py: PASS — 50/50 created p95 3.6s, 500/500 subscribers to terminal, 20.5k events, 0 errors on a 2-core VM. Real fix found: SSE endpoints must not use the TenantSession dependency — FastAPI holds generator deps open for the stream's life, pinning a pooled DB connection per subscriber; pool made env-tunable)*
+- [x] Chaos check: kill each service under load, verify graceful degradation + recovery (worker resume from Phase 1, SSE reconnect replay). *(scripts/chaos.sh: api restart mid-stream → Last-Event-ID replay to terminal PASS; worker kill → stuck-run reaper fails it cleanly PASS; redis + postgres restarts → full recovery PASS; restart: unless-stopped on all services. Checkpoint resume itself remains Phase 1-blocked)*
 
 ---
 

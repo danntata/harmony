@@ -13,6 +13,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 class Credentials(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+    mfa_code: str | None = Field(default=None, min_length=6, max_length=6)
 
 
 class TokenResponse(BaseModel):
@@ -56,6 +57,16 @@ async def login(body: Credentials, request: Request):
             raise HTTPException(401, "invalid email or password")
         if not user.is_active:
             raise HTTPException(403, "account disabled")
+        if user.mfa_enabled:
+            import pyotp
+
+            from ..crypto import decrypt_secret
+
+            if not body.mfa_code:
+                raise HTTPException(401, "mfa_required")
+            totp = pyotp.TOTP(decrypt_secret(user.mfa_secret))
+            if not totp.verify(body.mfa_code, valid_window=1):
+                raise HTTPException(401, "invalid MFA code")
         membership = (
             await session.execute(
                 select(Membership).where(Membership.user_id == user.id)
@@ -67,6 +78,75 @@ async def login(body: Credentials, request: Request):
             user_id=user.id, tenant_id=membership.tenant_id, role=membership.role
         )
     return TokenResponse(access_token=create_token(ctx), email=user.email, role=ctx.role)
+
+
+# ── TOTP MFA (Phase 12) ─────────────────────────────────────────────────
+
+
+class MFACode(BaseModel):
+    code: str = Field(min_length=6, max_length=6)
+
+
+@router.post("/mfa/setup")
+async def mfa_setup(auth: Auth, request: Request):
+    """Generate a pending TOTP secret; shown once, activated by /mfa/enable."""
+    import pyotp
+
+    from ..crypto import encrypt_secret
+
+    secret = pyotp.random_base32()
+    async with request.app.state.db() as session:
+        async with session.begin():
+            user = await session.get(User, auth.user_id)
+            if user is None:
+                raise HTTPException(401, "user no longer exists")
+            if user.mfa_enabled:
+                raise HTTPException(409, "MFA is already enabled — disable it first")
+            user.mfa_secret = encrypt_secret(secret)
+            email = user.email
+    return {
+        "secret": secret,
+        "otpauth_uri": pyotp.TOTP(secret).provisioning_uri(
+            name=email, issuer_name="Harmony Capital"
+        ),
+    }
+
+
+@router.post("/mfa/enable", status_code=204)
+async def mfa_enable(body: MFACode, auth: Auth, request: Request):
+    import pyotp
+
+    from ..crypto import decrypt_secret
+
+    async with request.app.state.db() as session:
+        async with session.begin():
+            user = await session.get(User, auth.user_id)
+            if user is None or user.mfa_secret is None:
+                raise HTTPException(409, "run /mfa/setup first")
+            if not pyotp.TOTP(decrypt_secret(user.mfa_secret)).verify(
+                body.code, valid_window=1
+            ):
+                raise HTTPException(401, "invalid MFA code")
+            user.mfa_enabled = True
+
+
+@router.post("/mfa/disable", status_code=204)
+async def mfa_disable(body: MFACode, auth: Auth, request: Request):
+    import pyotp
+
+    from ..crypto import decrypt_secret
+
+    async with request.app.state.db() as session:
+        async with session.begin():
+            user = await session.get(User, auth.user_id)
+            if user is None or not user.mfa_enabled:
+                raise HTTPException(409, "MFA is not enabled")
+            if not pyotp.TOTP(decrypt_secret(user.mfa_secret)).verify(
+                body.code, valid_window=1
+            ):
+                raise HTTPException(401, "invalid MFA code")
+            user.mfa_enabled = False
+            user.mfa_secret = None
 
 
 @router.get("/me")
@@ -81,4 +161,5 @@ async def me(auth: Auth, request: Request):
         "display_name": user.display_name,
         "tenant_id": str(auth.tenant_id),
         "role": auth.role,
+        "mfa_enabled": user.mfa_enabled,
     }

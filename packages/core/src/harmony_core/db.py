@@ -11,7 +11,16 @@ def channel_for(analysis_id) -> str:
 
 
 def make_engine() -> AsyncEngine:
-    return create_async_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
+    # Sized for many short-lived sessions (SSE replays, request handlers).
+    # Streaming endpoints must never hold a session open across the stream —
+    # see the Phase 12 load-test finding in apps/api routers/analyses.py.
+    return create_async_engine(
+        os.environ["DATABASE_URL"],
+        pool_pre_ping=True,
+        pool_size=int(os.environ.get("DB_POOL_SIZE", "10")),
+        max_overflow=int(os.environ.get("DB_MAX_OVERFLOW", "20")),
+        pool_timeout=int(os.environ.get("DB_POOL_TIMEOUT", "10")),
+    )
 
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker:

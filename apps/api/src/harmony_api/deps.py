@@ -17,12 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .auth import AuthContext, decode_token
 
 
-def get_auth(
+async def get_auth(
     request: Request,
     access_token: Annotated[str | None, Query()] = None,
 ) -> AuthContext:
     """Bearer header auth; `?access_token=` fallback exists for EventSource,
-    which cannot set request headers."""
+    which cannot set request headers. Tokens of deleted accounts are revoked
+    via a Redis denylist (GDPR deletion outlives stateless JWTs)."""
     token: str | None = None
     header = request.headers.get("authorization", "")
     if header.lower().startswith("bearer "):
@@ -32,9 +33,12 @@ def get_auth(
     if not token:
         raise HTTPException(401, "authentication required")
     try:
-        return decode_token(token)
+        ctx = decode_token(token)
     except pyjwt.PyJWTError:
         raise HTTPException(401, "invalid or expired token") from None
+    if await request.app.state.redis.exists(f"revoked:{ctx.user_id}"):
+        raise HTTPException(401, "account no longer exists")
+    return ctx
 
 
 Auth = Annotated[AuthContext, Depends(get_auth)]

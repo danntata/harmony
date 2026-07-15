@@ -9,6 +9,8 @@ export default function AuthPage() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [needsMfa, setNeedsMfa] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,9 +22,18 @@ export default function AuthPage() {
       const res = await fetch(`${API}/v1/auth/${mode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({
+          email,
+          password,
+          ...(needsMfa && mfaCode ? { mfa_code: mfaCode } : {}),
+        }),
       });
       const body = await res.json();
+      if (res.status === 401 && body.detail === "mfa_required") {
+        setNeedsMfa(true);
+        setBusy(false);
+        return;
+      }
       if (!res.ok) throw new Error(body.detail ?? `${mode} failed`);
       setToken(body.access_token);
       router.push("/");
@@ -63,6 +74,18 @@ export default function AuthPage() {
             className="glass px-4 py-2 outline-none focus:ring-2"
             aria-label="Password"
           />
+          {needsMfa && (
+            <input
+              inputMode="numeric"
+              pattern="[0-9]{6}"
+              required
+              value={mfaCode}
+              onChange={(e) => setMfaCode(e.target.value)}
+              placeholder="6-digit authenticator code"
+              className="glass px-4 py-2 font-mono outline-none focus:ring-2"
+              aria-label="MFA code"
+            />
+          )}
           <button
             type="submit"
             disabled={busy}

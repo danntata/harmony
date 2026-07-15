@@ -86,7 +86,19 @@
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py apps/api/tests/test_markets_performance_flow.py -q)",
       "Bash(.venv/bin/python -m pytest packages/core/tests/test_backtest_unit.py -q --tb=short)",
       "Bash(git commit -q -m 'phase-10: Performance Analytics + Market Intelligence Hub + daily digest *)",
-      "Bash(git commit -q -m 'phase-11: Strategy Lab — backtests over the engine with cost guardrails *)"
+      "Bash(git commit -q -m 'phase-11: Strategy Lab — backtests over the engine with cost guardrails *)",
+      "Bash(git commit -q -m 'skeleton-check: fresh throwaway user per run \\(admin daily limit false-alarmed\\) *)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_hardening_flow.py::test_every_route_is_auth_gated_or_explicitly_public apps/api/tests/test_hardening_flow.py::test_api_security_headers -q --tb=short)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_hardening_flow.py -q)",
+      "Bash(TENANT_CONCURRENT_ANALYSES=100 docker compose up -d api)",
+      "Bash(.venv/bin/python scripts/loadtest.py)",
+      "Bash(tail -1)",
+      "Bash(seq 1 60)",
+      "Bash(sleep 2)",
+      "Bash(bash \"/private/tmp/claude-501/-Users-x-Desktop-hedgefund/dbaafd62-6d21-4798-bd22-8bcb427635ae/scratchpad/chaos.sh\")",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py::test_conviction_verdict_creates_active_idea -q --tb=line)",
+      "Bash(chmod +x scripts/chaos.sh)",
+      "Bash(git commit -q -m 'phase-12: hardening & compliance *)"
     ]
   }
 }

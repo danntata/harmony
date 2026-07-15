@@ -198,7 +198,9 @@ class PushSub(BaseModel):
 
 
 @router.get("/push/vapid-public-key")
-async def vapid_public_key():
+async def vapid_public_key(_auth: Auth):
+    # The key is public by nature, but policy is authz on every endpoint —
+    # only signed-in users ever subscribe (caught by the Phase 12 authz sweep).
     return {"key": os.environ.get("VAPID_PUBLIC_KEY", "")}
 
 

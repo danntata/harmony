@@ -65,6 +65,7 @@ class TenantSettings(Base):
     # CSS-variable map consumed verbatim by the web root layout (docs/04 §4.4),
     # e.g. {"--steel": "#4A6B8A", "--gold": "#B08A3E"}
     theme_tokens: Mapped[dict] = mapped_column(JSONB, default=dict)
+    retention_days: Mapped[int | None] = mapped_column(Integer, default=None)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -81,6 +82,8 @@ class User(Base):
     display_name: Mapped[str | None] = mapped_column(String(120), default=None)
     timezone: Mapped[str] = mapped_column(String(50), default="UTC")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    mfa_secret: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)  # AES-GCM
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

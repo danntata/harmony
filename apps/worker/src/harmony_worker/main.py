@@ -522,10 +522,67 @@ async def run_backtest(ctx, backtest_id: str, tenant_id: str) -> None:
         await update(status="failed", error=str(exc), completed_at=utcnow())
 
 
+async def purge_retained_data(ctx) -> None:
+    """Per-tenant data retention (GDPR): tenants with retention_days set get
+    analysis_events + notifications older than the window deleted nightly."""
+    from sqlalchemy import delete as sql_delete
+
+    from harmony_core.models import AnalysisEvent, Notification, TenantSettings
+
+    async with ctx["db"]() as session:
+        configured = (
+            await session.execute(
+                select(TenantSettings).where(TenantSettings.retention_days.isnot(None))
+            )
+        ).scalars().all()
+
+    for settings in configured:
+        cutoff = text(f"now() - interval '{int(settings.retention_days)} days'")
+        async with _tenant_session(ctx, settings.tenant_id) as session:
+            events = await session.execute(
+                sql_delete(AnalysisEvent).where(AnalysisEvent.created_at < cutoff)
+            )
+            notifs = await session.execute(
+                sql_delete(Notification).where(Notification.created_at < cutoff)
+            )
+            await session.commit()
+            log.info(
+                "retention purge tenant=%s: %d events, %d notifications",
+                settings.tenant_id, events.rowcount, notifs.rowcount,
+            )
+
+
+async def reap_stuck_analyses(ctx) -> None:
+    """Analyses stuck 'running' after a worker crash get failed cleanly.
+    (Real checkpoint resume replaces this for the real engine — Phase 1.)"""
+    from harmony_core.models import Tenant
+
+    async with ctx["db"]() as session:
+        tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()
+    for tenant_id in tenant_ids:
+        async with _tenant_session(ctx, tenant_id) as session:
+            stuck = (
+                await session.execute(
+                    select(Analysis).where(
+                        Analysis.status.in_(("queued", "running")),
+                        Analysis.started_at.isnot(None),
+                        Analysis.started_at < text("now() - interval '30 minutes'"),
+                    )
+                )
+            ).scalars().all()
+            for analysis in stuck:
+                analysis.status = "failed"
+                analysis.error = "worker lost mid-run (reaped); re-run the analysis"
+                analysis.completed_at = utcnow()
+            await session.commit()
+            if stuck:
+                log.warning("reaped %d stuck analyses (tenant %s)", len(stuck), tenant_id)
+
+
 class WorkerSettings:
     functions = [
         run_analysis, evaluate_all_signals, send_daily_digest,
-        backfill_alpha, run_backtest,
+        backfill_alpha, run_backtest, reap_stuck_analyses, purge_retained_data,
     ]
     cron_jobs = [
         # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe
@@ -536,6 +593,10 @@ class WorkerSettings:
         cron(send_daily_digest, hour=11, minute=0, second=0),
         # nightly outcome/alpha backfill
         cron(backfill_alpha, hour=22, minute=0, second=0),
+        # nightly retention purge (tenants opting in)
+        cron(purge_retained_data, hour=3, minute=0, second=0),
+        # stuck-run reaper until checkpoint resume lands (Phase 1)
+        cron(reap_stuck_analyses, minute={5, 35}, second=0),
     ]
     on_startup = startup
     on_shutdown = shutdown

@@ -115,13 +115,14 @@ export default function NotificationBell() {
               </a>
             ))
           )}
-          <a
-            href="/settings/notifications"
-            className="block p-2 text-center text-xs underline"
-            style={{ color: "var(--steel)" }}
-          >
-            Notification settings
-          </a>
+          <span className="flex justify-center gap-4 p-2">
+            <a href="/settings/notifications" className="text-xs underline" style={{ color: "var(--steel)" }}>
+              Notification settings
+            </a>
+            <a href="/settings/security" className="text-xs underline" style={{ color: "var(--steel)" }}>
+              Security & data
+            </a>
+          </span>
         </div>
       )}
     </div>

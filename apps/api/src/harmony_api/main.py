@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from harmony_core.db import make_engine, make_session_factory
 
 from .routers import (
+    account,
     admin,
     analyses,
     auth,
@@ -51,6 +52,16 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Cache-Control", "no-store")  # API responses are private
+    return response
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True}
@@ -69,3 +80,4 @@ app.include_router(ideas.router, prefix="/v1")
 app.include_router(performance.router, prefix="/v1")
 app.include_router(markets.router, prefix="/v1")
 app.include_router(lab.router, prefix="/v1")
+app.include_router(account.router, prefix="/v1")

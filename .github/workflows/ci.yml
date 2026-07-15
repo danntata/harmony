@@ -39,3 +39,30 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build images
         run: docker compose build
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks scans history
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@v5
+      - name: Python dependency audit (fail on known vulns)
+        run: |
+          uv venv
+          uv pip install ./packages/core ./packages/engine ./apps/api ./apps/worker pip-audit
+          uv run pip-audit --skip-editable
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm dependency audit (fail on high)
+        run: |
+          pnpm install --dir apps/web
+          pnpm --dir apps/web audit --audit-level high

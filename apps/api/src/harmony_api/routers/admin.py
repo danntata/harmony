@@ -53,6 +53,7 @@ class BrandingIn(BaseModel):
     theme_tokens: dict[str, str] = Field(default_factory=dict)
     logo_light_url: str | None = None
     logo_dark_url: str | None = None
+    retention_days: int | None = Field(default=None, ge=7, le=3650)
 
 
 @router.get("/branding")
@@ -65,6 +66,7 @@ async def get_branding(auth: Auth, session: TenantSession):
         "theme_tokens": settings.theme_tokens,
         "logo_light_url": settings.logo_light_url,
         "logo_dark_url": settings.logo_dark_url,
+        "retention_days": settings.retention_days,
     }
 
 
@@ -82,8 +84,10 @@ async def put_branding(body: BrandingIn, auth: Auth, session: TenantSession):
     settings.theme_tokens = tokens
     settings.logo_light_url = body.logo_light_url
     settings.logo_dark_url = body.logo_dark_url
+    settings.retention_days = body.retention_days
     await _audit(session, auth, "branding.updated",
-                 {"brand_name": body.brand_name, "tokens": list(tokens)})
+                 {"brand_name": body.brand_name, "tokens": list(tokens),
+                  "retention_days": body.retention_days})
     return {"ok": True}
 
 

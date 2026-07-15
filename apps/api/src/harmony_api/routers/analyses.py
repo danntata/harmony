@@ -86,10 +86,23 @@ async def get_analysis(analysis_id: uuid.UUID, session: TenantSession):
 
 @router.get("/analyses/{analysis_id}/events")
 async def stream_analysis_events(
-    analysis_id: uuid.UUID, request: Request, auth: Auth, session: TenantSession
+    analysis_id: uuid.UUID, request: Request, auth: Auth
 ):
-    if await session.get(Analysis, analysis_id) is None:
-        raise HTTPException(404, "analysis not found")
+    # Deliberately NOT the TenantSession dependency: FastAPI keeps generator
+    # deps open until the response completes, so a session dep would pin a
+    # pooled DB connection for the whole life of every SSE stream — 500
+    # subscribers starved the pool in the Phase 12 load test. Short-lived
+    # session here; the stream itself only touches Redis + its own replay
+    # session inside event_stream.
+    from sqlalchemy import text as sql_text
+
+    async with request.app.state.db() as session:
+        await session.execute(
+            sql_text("SELECT set_config('app.tenant_id', :tid, true)"),
+            {"tid": str(auth.tenant_id)},
+        )
+        if await session.get(Analysis, analysis_id) is None:
+            raise HTTPException(404, "analysis not found")
     last_event_id = int(request.headers.get("last-event-id") or 0)
     return StreamingResponse(
         event_stream(request.app, auth.tenant_id, analysis_id, last_event_id),
