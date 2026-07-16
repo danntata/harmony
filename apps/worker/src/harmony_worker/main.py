@@ -227,14 +227,32 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             )
             await session.commit()
             # VT-A: every executable signal gets a second opinion on the
-            # dedicated low-priority validation queue
+            # dedicated low-priority validation queue — unless the tenant's
+            # daily validation quota is spent (backtests are compute-heavy;
+            # enforced pre-enqueue, surfaced as an unavailable row)
             if signal is not None and signal.direction != "watch":
+                from datetime import date as _date
+
+                from harmony_core.models import SignalValidation
+
                 from .validation import VALIDATION_QUEUE
 
-                await ctx["arq_pool"].enqueue_job(
-                    "validate_signal", str(signal.id), tenant_id,
-                    _queue_name=VALIDATION_QUEUE,
-                )
+                quota = int(os.environ.get("VALIDATIONS_PER_TENANT_PER_DAY", "50"))
+                qkey = f"vtquota:{tenant_id}:{_date.today().isoformat()}"
+                used = await ctx["redis"].incr(qkey)
+                if used == 1:
+                    await ctx["redis"].expire(qkey, 172800)  # 2 days, self-cleaning
+                if used > quota:
+                    session.add(SignalValidation(
+                        tenant_id=tid, signal_id=signal.id, status="unavailable",
+                        error=f"tenant daily validation quota exceeded ({quota}/day)",
+                    ))
+                    await session.commit()
+                else:
+                    await ctx["arq_pool"].enqueue_job(
+                        "validate_signal", str(signal.id), tenant_id,
+                        _queue_name=VALIDATION_QUEUE,
+                    )
 
         seq += 1
         await _emit(

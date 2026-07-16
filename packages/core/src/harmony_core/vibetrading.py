@@ -240,6 +240,20 @@ class VTClient:
         """Create a session, send the strategy message → "session:attempt"
         handle (the message response carries the attempt_id synchronously)."""
         async with httpx.AsyncClient(timeout=30) as client:
+            # Pre-flight: VT's agent dies SILENTLY without an LLM key (no run
+            # row, no error) — fail fast here instead of holding the serialized
+            # validation queue for the whole start-grace window per signal.
+            res = await client.get(
+                f"{self.base}/settings/llm", headers=self.headers
+            )
+            if res.status_code == 200:
+                cfg = res.json()
+                if cfg.get("api_key_required") and not cfg.get("api_key_configured"):
+                    raise RuntimeError(
+                        "VT agent has no LLM key configured "
+                        f"(provider={cfg.get('provider')}) — validations are "
+                        "credits-gated"
+                    )
             res = await client.post(
                 f"{self.base}/sessions",
                 json={"title": f"harmony-validation {config['symbol']} "

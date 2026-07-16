@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import AssetBadge from "../../components/AssetBadge";
+import ConvictionDial from "../../components/ConvictionDial";
 import Disclaimer from "../../components/Disclaimer";
 import { AssetClass, formatPrice, hasPips, pipDistance } from "../../lib/instruments";
 import { authFetch, getToken } from "../../lib/auth";
@@ -30,7 +31,53 @@ type Idea = {
   close_price: number | null;
   expires_at: string | null;
   created_at: string;
+  validation: {
+    status: "pending" | "validated" | "failed" | "unavailable";
+    conviction_score: number | null;
+    win_rate: number | null;
+    mc_confidence: number | null;
+    cache_hit: boolean;
+    validated_against_at: string | null;
+  } | null;
 };
+
+const VAL_BADGE: Record<string, { label: string; color: string }> = {
+  pending: { label: "validating…", color: "var(--steel)" },
+  validated: { label: "backtested", color: "var(--gain)" },
+  unavailable: { label: "quant n/a", color: "var(--ink-3)" },
+  failed: { label: "quant n/a", color: "var(--ink-3)" },
+};
+
+function QuantChip({ idea }: { idea: Idea }) {
+  const v = idea.validation;
+  if (!v) return null;
+  const badge = VAL_BADGE[v.status] ?? VAL_BADGE.unavailable;
+  return (
+    <a
+      href={`/validation/${idea.id}`}
+      className="flex items-center gap-3 rounded-xl px-3 py-1.5 hover:opacity-80"
+      style={{ background: "color-mix(in srgb, var(--steel) 8%, transparent)" }}
+      title="Quant desk validation — backtest of this exact setup"
+    >
+      <span className="flex flex-col items-end">
+        <span className="text-[10px] font-bold tracking-wider" style={{ color: badge.color }}>
+          {badge.label}
+        </span>
+        {v.status === "validated" && v.win_rate != null && (
+          <span className="font-mono text-[10px]" style={{ color: "var(--ink-2)" }}>
+            {(v.win_rate * 100).toFixed(0)}% win rate
+          </span>
+        )}
+        {v.cache_hit && v.validated_against_at && (
+          <span className="text-[9px]" style={{ color: "var(--ink-3)" }}>
+            vs run {new Date(v.validated_against_at).toLocaleDateString()}
+          </span>
+        )}
+      </span>
+      <ConvictionDial score={v.conviction_score} size={44} />
+    </a>
+  );
+}
 
 const DIR_STYLE: Record<string, { label: string; color: string }> = {
   buy: { label: "BUY", color: "var(--gain)" },
@@ -119,6 +166,7 @@ function IdeaCard({ idea }: { idea: Idea }) {
                 idea.realized_move_pct != null ? ` · ${idea.realized_move_pct > 0 ? "+" : ""}${idea.realized_move_pct}%` : ""
               }`}
         </span>
+        <QuantChip idea={idea} />
       </div>
 
       {idea.status === "active" && <Rails idea={idea} />}

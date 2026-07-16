@@ -1,11 +1,35 @@
-from fastapi import APIRouter
+import uuid
+
+from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
-from harmony_core.models import Signal
+from harmony_core.models import Signal, SignalValidation
 
 from ..deps import TenantSession
 
 router = APIRouter(tags=["ideas"])
+
+
+def _num(v) -> float | None:
+    return float(v) if v is not None else None
+
+
+def _validation_summary(v: SignalValidation | None) -> dict | None:
+    """Compact quant-desk verdict for signal cards; None = job not enqueued
+    (watch signals) and renders as no quant chip at all."""
+    if v is None:
+        return None
+    return {
+        "status": v.status,
+        "conviction_score": _num(v.conviction_score),
+        "win_rate": _num(v.win_rate),
+        "mc_confidence": _num(v.mc_confidence),
+        "cache_hit": v.cache_hit,
+        "validated_against_at": (
+            v.validated_against_at.isoformat() if v.validated_against_at else None
+        ),
+        "completed_at": v.completed_at.isoformat() if v.completed_at else None,
+    }
 
 
 def _serialize(s: Signal) -> dict:
@@ -64,4 +88,64 @@ async def list_ideas(
     else:
         query = query.order_by(Signal.created_at.desc())
     rows = (await session.execute(query)).scalars().all()
-    return {"items": [_serialize(s) for s in rows]}
+    validations = {
+        v.signal_id: v
+        for v in (
+            await session.execute(
+                select(SignalValidation).where(
+                    SignalValidation.signal_id.in_([s.id for s in rows])
+                )
+            )
+        ).scalars()
+    } if rows else {}
+    return {
+        "items": [
+            _serialize(s) | {"validation": _validation_summary(validations.get(s.id))}
+            for s in rows
+        ]
+    }
+
+
+@router.get("/ideas/{signal_id}/validation")
+async def get_validation(signal_id: uuid.UUID, session: TenantSession):
+    """Full quant-desk validation detail for the /validation surface.
+    RLS scopes both lookups to the caller's tenant."""
+    signal = await session.get(Signal, signal_id)
+    if signal is None:
+        raise HTTPException(404, "signal not found")
+    v = (
+        await session.execute(
+            select(SignalValidation).where(SignalValidation.signal_id == signal_id)
+        )
+    ).scalar_one_or_none()
+    if v is None:
+        # watch signals are never validated; buy/sell rows exist from enqueue
+        raise HTTPException(404, "no validation for this signal")
+    artifacts = v.artifacts or {}
+    vt = artifacts.get("_vt") or {}
+    return {
+        "signal": _serialize(signal),
+        "status": v.status,
+        "attempts": v.attempts,
+        "error": v.error,
+        "vt_run_id": v.vt_run_id,
+        "cache_hit": v.cache_hit,
+        "validated_against_at": (
+            v.validated_against_at.isoformat() if v.validated_against_at else None
+        ),
+        "metrics": {
+            "win_rate": _num(v.win_rate),
+            "expectancy": _num(v.expectancy),
+            "max_drawdown_pct": _num(v.max_drawdown_pct),
+            "mc_confidence": _num(v.mc_confidence),
+            "benchmark_excess": _num(v.benchmark_excess),
+        },
+        "walk_forward": v.walk_forward,
+        "conviction_score": _num(v.conviction_score),
+        "conviction_components": v.conviction_components,
+        "formula_version": v.formula_version,
+        "equity_curve": vt.get("equity_curve"),
+        "trade_log": vt.get("trade_log"),
+        "created_at": v.created_at.isoformat(),
+        "completed_at": v.completed_at.isoformat() if v.completed_at else None,
+    }

@@ -13,6 +13,7 @@ from harmony_core.models import (
     AuditLog,
     Membership,
     NotificationTemplate,
+    SignalValidation,
     TenantLLMConfig,
     TenantProviderKey,
     TenantSettings,
@@ -391,6 +392,59 @@ async def usage(auth: Auth, session: TenantSession):
 
 
 # ── audit log ───────────────────────────────────────────────────────────
+
+
+@router.get("/validation-stats")
+async def validation_stats(request: Request, auth: Auth, session: TenantSession):
+    """VT-A observability: run counts, failure rate, cache hit rate, duration,
+    and today's quota consumption — all tenant-scoped via RLS."""
+    import os
+
+    by_status = dict(
+        (
+            await session.execute(
+                select(SignalValidation.status, func.count()).group_by(
+                    SignalValidation.status
+                )
+            )
+        ).all()
+    )
+    cache_hits = (
+        await session.execute(
+            select(func.count()).where(SignalValidation.cache_hit.is_(True))
+        )
+    ).scalar_one()
+    avg_duration = (
+        await session.execute(
+            select(
+                func.avg(
+                    func.extract(
+                        "epoch",
+                        SignalValidation.completed_at - SignalValidation.created_at,
+                    )
+                )
+            ).where(SignalValidation.completed_at.isnot(None))
+        )
+    ).scalar_one()
+    total = sum(by_status.values())
+    terminal = by_status.get("validated", 0) + by_status.get("unavailable", 0)
+    quota = int(os.environ.get("VALIDATIONS_PER_TENANT_PER_DAY", "50"))
+    used_today = await request.app.state.redis.get(
+        f"vtquota:{auth.tenant_id}:{date.today().isoformat()}"
+    )
+    return {
+        "by_status": by_status,
+        "total": total,
+        "failure_rate": (
+            round(by_status.get("unavailable", 0) / terminal, 4) if terminal else None
+        ),
+        "cache_hit_rate": round(cache_hits / total, 4) if total else None,
+        "avg_duration_seconds": (
+            round(float(avg_duration), 1) if avg_duration is not None else None
+        ),
+        "quota_per_day": quota,
+        "quota_used_today": int(used_today or 0),
+    }
 
 
 @router.get("/audit-log")

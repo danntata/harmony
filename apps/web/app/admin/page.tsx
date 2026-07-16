@@ -475,7 +475,39 @@ function UsageTab() {
       <p className="text-xs" style={{ color: "var(--ink-3)" }}>
         Full cost/latency analytics arrive with the observability phase (Langfuse).
       </p>
+      <ValidationStats />
     </Section>
+  );
+}
+
+function ValidationStats() {
+  const [stats, setStats] = useState<{
+    by_status: Record<string, number>;
+    total: number;
+    failure_rate: number | null;
+    cache_hit_rate: number | null;
+    avg_duration_seconds: number | null;
+    quota_per_day: number;
+    quota_used_today: number;
+  } | null>(null);
+  useEffect(() => {
+    authFetch("/v1/admin/validation-stats").then((r) => r.json()).then(setStats);
+  }, []);
+  if (!stats) return null;
+  const pct = (v: number | null) => (v != null ? `${(v * 100).toFixed(1)}%` : "—");
+  return (
+    <div className="flex flex-col gap-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
+      <h3 className="text-sm font-semibold">Quant validations (Vibe-Trading sidecar)</h3>
+      <div className="flex flex-wrap gap-6 text-sm">
+        {Object.entries(stats.by_status).map(([s, n]) => (
+          <span key={s}>{s}: <b className="font-mono">{n}</b></span>
+        ))}
+        <span>failure rate: <b className="font-mono">{pct(stats.failure_rate)}</b></span>
+        <span>cache hits: <b className="font-mono">{pct(stats.cache_hit_rate)}</b></span>
+        <span>avg run: <b className="font-mono">{stats.avg_duration_seconds != null ? `${stats.avg_duration_seconds}s` : "—"}</b></span>
+        <span>quota today: <b className="font-mono">{stats.quota_used_today}/{stats.quota_per_day}</b></span>
+      </div>
+    </div>
   );
 }
 

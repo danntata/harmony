@@ -85,7 +85,9 @@ def _run(token, ticker):
     raise AssertionError("analysis timed out")
 
 
-def _wait_validation(ticker, want_statuses, timeout=180) -> str:
+# generous window: the validation queue is deliberately serialized
+# (max_jobs=1) and a live no-LLM attempt holds it for the 90s start-grace
+def _wait_validation(ticker, want_statuses, timeout=420) -> str:
     deadline = time.time() + timeout
     status = ""
     while time.time() < deadline:
@@ -137,6 +139,26 @@ def test_signal_gets_validation_row_and_conviction():
     # the signal itself is intact regardless
     sig = _sql(f"SELECT status FROM signals WHERE ticker = '{ticker}'")
     assert sig in ("active", "triggered", "stopped", "expired")
+
+    # product surface: card summary + detail endpoint, auth-gated
+    code, ideas = _req("GET", f"/v1/ideas?status=all&ticker={ticker}", token)
+    assert code == 200 and ideas["items"], "signal missing from ideas list"
+    card = ideas["items"][0]
+    assert card["validation"] is not None, "card lacks quant summary"
+    assert card["validation"]["status"] == status
+
+    signal_id = card["id"]
+    code, detail = _req("GET", f"/v1/ideas/{signal_id}/validation", token)
+    assert code == 200
+    assert detail["status"] == status
+    assert set(detail["metrics"]) == {
+        "win_rate", "expectancy", "max_drawdown_pct", "mc_confidence",
+        "benchmark_excess",
+    }
+    if status == "validated":
+        assert detail["conviction_score"] is not None
+    code, _ = _req("GET", f"/v1/ideas/{signal_id}/validation")  # anonymous
+    assert code == 401
 
 
 def test_vt_container_death_degrades_gracefully():
