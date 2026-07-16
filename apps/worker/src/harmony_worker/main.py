@@ -407,6 +407,36 @@ async def evaluate_all_signals(ctx) -> None:
                 )
 
 
+async def evaluate_paper_trading(ctx) -> None:
+    """Demo Portfolio lifecycle (VT-B): refresh unrealized P&L on open paper
+    positions and close them on TP/SL touch, notifying the position owner
+    with pip + currency P&L. Fills and stops are execution events — they
+    matter more than analysis chatter."""
+    from harmony_core.execution import evaluate_paper_positions
+    from harmony_core.models import Tenant
+
+    async with ctx["db"]() as session:
+        tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()
+
+    for tenant_id in tenant_ids:
+        async with _tenant_session(ctx, tenant_id) as session:
+            events = await evaluate_paper_positions(session, ctx["redis"])
+            await session.commit()
+        for ev in events:
+            p = ev["position"]
+            side = "long" if float(p.units) > 0 else "short"
+            outcome = "take-profit hit" if ev["kind"] == "tp" else "stopped out"
+            sign = "+" if ev["pnl"] >= 0 else "−"
+            await dispatch(
+                ctx, _tenant_session, tenant_id, p.user_id,
+                "execution",
+                f"{p.instrument} demo {side} closed — {outcome}",
+                f"Closed at {ev['close_price']} · {ev['pips']} pips · "
+                f"{sign}${abs(ev['pnl']):,.2f} realized (demo account)",
+                {"path": "/portfolio"},
+            )
+
+
 async def backfill_alpha(ctx) -> None:
     """Closed signals missing alpha (e.g. closed before 0008) get it computed."""
     from harmony_core.models import Signal, Tenant
@@ -718,7 +748,7 @@ class WorkerSettings:
     functions = [
         run_analysis, evaluate_all_signals, send_daily_digest,
         backfill_alpha, run_backtest, reap_stuck_analyses, purge_retained_data,
-        run_scheduled_analyses,
+        run_scheduled_analyses, evaluate_paper_trading,
     ]
     cron_jobs = [
         # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe
@@ -735,6 +765,8 @@ class WorkerSettings:
         cron(reap_stuck_analyses, minute={5, 35}, second=0),
         # candle-close scheduler: a minute past each quarter hour (FX-B)
         cron(run_scheduled_analyses, minute={1, 16, 31, 46}, second=0),
+        # demo-portfolio lifecycle, offset from the signal evaluator (VT-B)
+        cron(evaluate_paper_trading, minute={2, 12, 22, 32, 42, 52}, second=0),
     ]
     on_startup = startup
     on_shutdown = shutdown

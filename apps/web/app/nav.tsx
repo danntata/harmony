@@ -6,6 +6,7 @@ import { authFetch, clearToken, getToken } from "../lib/auth";
 export default function AuthNav() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [halted, setHalted] = useState(false);
 
   useEffect(() => {
     const has = Boolean(getToken());
@@ -15,6 +16,14 @@ export default function AuthNav() {
         .then((r) => r.json())
         .then((me) => setIsAdmin(["admin", "super_admin"].includes(me.role)))
         .catch(() => {});
+      const poll = () =>
+        authFetch("/v1/execution/status")
+          .then((r) => r.json())
+          .then((s) => setHalted(Boolean(s.enabled && s.halted)))
+          .catch(() => {});
+      poll();
+      const t = setInterval(poll, 60000);
+      return () => clearInterval(t);
     }
   }, []);
 
@@ -22,6 +31,16 @@ export default function AuthNav() {
 
   return (
     <span className="ml-auto flex items-center gap-4 text-sm">
+      {signedIn && halted && (
+        <a
+          href="/portfolio"
+          className="rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wider"
+          style={{ color: "var(--loss)", background: "color-mix(in srgb, var(--loss) 15%, transparent)" }}
+          title="Kill switch engaged — all demo trading halted"
+        >
+          ⛔ TRADING HALTED
+        </a>
+      )}
       {signedIn && (
         <>
           <a href="/" className="hover:underline" style={{ color: "var(--ink-2)" }}>

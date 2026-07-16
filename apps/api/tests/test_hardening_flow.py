@@ -131,13 +131,26 @@ def test_web_csp_headers_and_disclaimer():
 # ── compliance: zero order-execution surface ────────────────────────────
 
 
-def test_no_order_execution_routes():
-    banned = ("order", "execute", "buy", "sell", "transfer", "withdraw", "deposit")
+def test_no_live_order_execution_routes():
+    """Release gate (amended by the VT-B addendum): PAPER execution routes are
+    a product feature; anything money-movement-shaped or live-trading-shaped
+    stays banned. The paper-only guarantee itself is enforced structurally in
+    harmony_core.execution and asserted by test_execution_unit.py."""
+    # demo/paper execution surface, two-tap + kill switch + portfolio (VT-B)
+    allowed = (
+        "/v1/execution/",
+        "/v1/ideas/{signal_id}/execute",
+        "/v1/admin/execution-config",
+        "/v1/admin/paper/evaluate",
+    )
+    banned = ("order", "execute", "buy", "sell", "transfer", "withdraw",
+              "deposit", "live")
     offenders = [
         (m, p) for m, p in _openapi_routes()
         if any(term in p.lower() for term in banned)
+        and not any(p.startswith(pre) or p == pre.rstrip("/") for pre in allowed)
     ]
-    assert not offenders, f"order-execution-shaped routes found: {offenders}"
+    assert not offenders, f"live-execution-shaped routes found: {offenders}"
 
 
 # ── MFA ─────────────────────────────────────────────────────────────────

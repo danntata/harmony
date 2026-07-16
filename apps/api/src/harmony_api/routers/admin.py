@@ -337,6 +337,14 @@ async def evaluate_signals_now(request: Request, auth: Auth, session: TenantSess
     return {"queued": True}
 
 
+@router.post("/paper/evaluate", status_code=202)
+async def evaluate_paper_now(request: Request, auth: Auth, session: TenantSession):
+    """Enqueue the demo-portfolio lifecycle pass immediately (cron: 10 min)."""
+    await request.app.state.arq.enqueue_job("evaluate_paper_trading")
+    await _audit(session, auth, "paper.evaluated", {})
+    return {"queued": True}
+
+
 @router.post("/digest/send", status_code=202)
 async def send_digest_now(request: Request, auth: Auth, session: TenantSession):
     """Send the daily brief immediately (cron runs it 11:00 UTC)."""

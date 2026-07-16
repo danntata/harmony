@@ -282,3 +282,56 @@ def default_execution_config() -> dict:
     """Dev default: stub broker, so the whole flow works keyless in compose."""
     return {"broker": os.environ.get("EXECUTION_BROKER", "stub"),
             "environment": "practice"}
+
+
+# ── position lifecycle (Demo Portfolio tracking) ─────────────────────────
+
+
+async def evaluate_paper_positions(session, redis) -> list[dict]:
+    """Advance open paper positions against current prices: refresh
+    unrealized P&L, close on TP/SL touch at the level (demo fill model).
+    Returns close events with pip + currency P&L for notifications.
+    Same price source as the signal evaluator, so both stay consistent."""
+    from sqlalchemy import select as _select
+
+    from .instruments import pip_distance
+    from .models import PaperPosition
+    from .signals import latest_price
+
+    rows = (
+        await session.execute(
+            _select(PaperPosition).where(PaperPosition.status == "open")
+        )
+    ).scalars().all()
+    events: list[dict] = []
+    for p in rows:
+        price = await latest_price(redis, p.instrument)
+        if price is None:
+            continue
+        units = float(p.units)
+        entry = float(p.entry_price)
+        is_long = units > 0
+        p.unrealized_pnl = round((price - entry) * units, 2)
+
+        tp = float(p.take_profit) if p.take_profit is not None else None
+        sl = float(p.stop_loss) if p.stop_loss is not None else None
+        hit_tp = tp is not None and (price >= tp if is_long else price <= tp)
+        hit_sl = sl is not None and (price <= sl if is_long else price >= sl)
+        if not (hit_tp or hit_sl):
+            continue
+        # stop wins ties (conservative demo fill model); exit at the level
+        close_price = sl if hit_sl else tp
+        p.status = "closed"
+        p.close_price = close_price
+        p.close_reason = "sl" if hit_sl else "tp"
+        p.realized_pnl = round((close_price - entry) * units, 2)
+        p.unrealized_pnl = None
+        p.closed_at = utcnow()
+        events.append({
+            "position": p,
+            "kind": p.close_reason,
+            "pips": pip_distance(p.instrument, close_price, entry),
+            "pnl": float(p.realized_pnl),
+            "close_price": close_price,
+        })
+    return events

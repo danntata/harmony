@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Disclaimer from "../../components/Disclaimer";
+import DemoPortfolio from "../../components/DemoPortfolio";
 import { authFetch, getToken } from "../../lib/auth";
 
 type Position = {
@@ -328,6 +329,7 @@ export default function PortfolioPage() {
           </div>
         </section>
       )}
+      <DemoPortfolio />
       <Disclaimer />
     </div>
   );

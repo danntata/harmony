@@ -131,7 +131,116 @@ function Rails({ idea }: { idea: Idea }) {
   );
 }
 
-function IdeaCard({ idea }: { idea: Idea }) {
+type Confirmation = {
+  instrument: string; direction: string; units: number;
+  reference_price: number; stop_loss: number; take_profit: number | null;
+  risk_pct: number; risk_usd: number; account_balance: number; broker: string;
+  capacity: { trades_today: number; max_trades_per_day: number | null };
+};
+
+function ExecuteFlow({ idea, enabled }: { idea: Idea; enabled: boolean }) {
+  const [sheet, setSheet] = useState<{ token: string; conf: Confirmation } | null>(null);
+  const [result, setResult] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  if (!enabled || idea.status !== "active" || idea.direction === "watch") return null;
+
+  const errText = (detail: unknown, fallback: string) =>
+    typeof detail === "string" ? detail : fallback;
+
+  async function tapOne() {
+    setBusy(true); setError(null);
+    const res = await authFetch(`/v1/ideas/${idea.id}/execute`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ risk_pct: 1.0 }),
+    });
+    const body = await res.json();
+    setBusy(false);
+    if (!res.ok) { setError(errText(body.detail, "cannot execute")); return; }
+    setSheet({ token: body.intent_token, conf: body.confirmation });
+  }
+
+  async function tapTwo() {
+    if (!sheet) return;
+    setBusy(true); setError(null);
+    const res = await authFetch("/v1/execution/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ intent_token: sheet.token }),
+    });
+    const body = await res.json();
+    setBusy(false); setSheet(null);
+    if (!res.ok) { setError(errText(body.detail, "order failed")); return; }
+    setResult(body.status === "filled"
+      ? `Demo ${idea.direction} filled @ ${body.fill_price}`
+      : `Rejected: ${body.reject_reason}`);
+  }
+
+  return (
+    <>
+      <div className="flex items-center gap-3">
+        <button
+          type="button" onClick={tapOne} disabled={busy}
+          className="rounded-lg px-3 py-1 text-xs font-semibold disabled:opacity-50"
+          style={{ background: "color-mix(in srgb, var(--steel) 22%, transparent)", color: "var(--ink-1)" }}
+        >
+          Execute on demo
+        </button>
+        {result && <span className="text-xs" style={{ color: "var(--gain)" }}>{result}</span>}
+        {error && <span className="text-xs" style={{ color: "var(--loss)" }}>{error}</span>}
+      </div>
+
+      {sheet && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4"
+             style={{ background: "rgba(0,0,0,0.55)" }}>
+          <div className="glass flex w-full max-w-md flex-col gap-3 p-6">
+            <h2 className="font-display text-lg">Confirm demo order</h2>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 font-mono text-sm">
+              <span style={{ color: "var(--ink-3)" }}>Instrument</span><span>{sheet.conf.instrument}</span>
+              <span style={{ color: "var(--ink-3)" }}>Direction</span>
+              <span style={{ color: sheet.conf.direction === "buy" ? "var(--gain)" : "var(--loss)" }}>
+                {sheet.conf.direction.toUpperCase()}
+              </span>
+              <span style={{ color: "var(--ink-3)" }}>Units</span><span>{sheet.conf.units.toLocaleString()}</span>
+              <span style={{ color: "var(--ink-3)" }}>Reference</span>
+              <span>{formatPrice(idea.asset_class, idea.ticker, sheet.conf.reference_price)}</span>
+              <span style={{ color: "var(--ink-3)" }}>Stop loss</span>
+              <span>
+                {formatPrice(idea.asset_class, idea.ticker, sheet.conf.stop_loss)}
+                {hasPips(idea.asset_class) &&
+                  ` (${pipDistance(idea.asset_class!, idea.ticker, sheet.conf.reference_price, sheet.conf.stop_loss)} pips)`}
+              </span>
+              <span style={{ color: "var(--ink-3)" }}>Take profit</span>
+              <span>{sheet.conf.take_profit != null ? formatPrice(idea.asset_class, idea.ticker, sheet.conf.take_profit) : "—"}</span>
+              <span style={{ color: "var(--ink-3)" }}>Risk</span>
+              <span>{sheet.conf.risk_pct}% · ${sheet.conf.risk_usd.toLocaleString()}</span>
+              <span style={{ color: "var(--ink-3)" }}>Mandate today</span>
+              <span>{sheet.conf.capacity.trades_today}/{sheet.conf.capacity.max_trades_per_day ?? "—"} trades</span>
+            </div>
+            <p className="text-xs" style={{ color: "var(--ink-3)" }}>
+              Demo account ({sheet.conf.broker}) — no real money moves. Expires in 2 minutes.
+            </p>
+            <div className="flex gap-2">
+              <button type="button" onClick={tapTwo} disabled={busy}
+                className="rounded-xl px-4 py-1.5 text-sm font-semibold disabled:opacity-50"
+                style={{ background: "var(--steel)", color: "var(--ground)" }}>
+                Confirm order
+              </button>
+              <button type="button" onClick={() => setSheet(null)}
+                className="rounded-xl px-4 py-1.5 text-sm" style={{ color: "var(--ink-2)" }}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function IdeaCard({ idea, execEnabled }: { idea: Idea; execEnabled: boolean }) {
   const [open, setOpen] = useState(false);
   const dir = DIR_STYLE[idea.direction] ?? DIR_STYLE.watch;
   return (
@@ -188,6 +297,8 @@ function IdeaCard({ idea }: { idea: Idea }) {
         )}
       </div>
 
+      <ExecuteFlow idea={idea} enabled={execEnabled} />
+
       <button
         type="button"
         onClick={() => setOpen(!open)}
@@ -223,6 +334,14 @@ export default function IdeasPage() {
   const [view, setView] = useState<"active" | "closed">("active");
   const [items, setItems] = useState<Idea[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [execEnabled, setExecEnabled] = useState(false);
+
+  useEffect(() => {
+    authFetch("/v1/execution/status")
+      .then((r) => r.json())
+      .then((s) => setExecEnabled(Boolean(s.enabled && !s.halted)))
+      .catch(() => {});
+  }, []);
 
   const load = useCallback(() => {
     authFetch(`/v1/ideas?status=${view}`)
@@ -272,7 +391,7 @@ export default function IdeasPage() {
           </p>
         </div>
       ) : (
-        items.map((idea) => <IdeaCard key={idea.id} idea={idea} />)
+        items.map((idea) => <IdeaCard key={idea.id} idea={idea} execEnabled={execEnabled} />)
       )}
       <Disclaimer leverage={items.some((i) => hasPips(i.asset_class))} />
     </div>

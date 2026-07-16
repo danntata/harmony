@@ -7,9 +7,9 @@ monthly win-rate trend, and realized alpha vs SPY per closed idea.
 """
 
 from fastapi import APIRouter
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 
-from harmony_core.models import Signal
+from harmony_core.models import PaperPosition, Signal
 
 from ..deps import TenantSession
 
@@ -55,9 +55,39 @@ async def performance(session: TenantSession):
         )
     ).scalar_one()
 
+    # VT-B outcome loop: realized paper execution as its own cohort, keyed by
+    # (instrument, timeframe) — the evidence base VT-C's track-record gate reads
+    paper_rows = (
+        await session.execute(
+            select(
+                PaperPosition.instrument,
+                Signal.timeframe,
+                func.count().label("trades"),
+                func.sum(case((PaperPosition.realized_pnl > 0, 1), else_=0)).label("wins"),
+                func.sum(PaperPosition.realized_pnl).label("pnl"),
+            )
+            .join(Signal, Signal.id == PaperPosition.signal_id, isouter=True)
+            .where(PaperPosition.status == "closed")
+            .group_by(PaperPosition.instrument, Signal.timeframe)
+        )
+    ).all()
+    paper_cohorts = [
+        {
+            "execution": "paper",
+            "instrument": r.instrument,
+            "timeframe": r.timeframe,
+            "trades": int(r.trades),
+            "win_rate": round(int(r.wins or 0) / int(r.trades), 4) if r.trades else None,
+            "realized_pnl": round(float(r.pnl or 0), 2),
+            "expectancy": round(float(r.pnl or 0) / int(r.trades), 2) if r.trades else None,
+        }
+        for r in paper_rows
+    ]
+
     return {
         "closed_total": len(closed),
         "active_total": active_count,
+        "paper_cohorts": paper_cohorts,
         "outcome_distribution": distribution,
         "win_rate": (
             round(distribution.get("win", 0) / len(closed) * 100, 1) if closed else None

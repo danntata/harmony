@@ -40,6 +40,13 @@ def _req(method, path, token=None, body=None):
         return e.code, json.loads(e.read() or b"{}")
 
 
+def _register() -> str:
+    email = f"ex-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
+    _, body = _req("POST", "/v1/auth/register",
+                   body={"email": email, "password": "pw123456"})
+    return body["access_token"]
+
+
 def _admin_token() -> str:
     code, body = _req("POST", "/v1/auth/login", body=ADMIN)
     assert code == 200, f"seeded admin login failed: {body}"
@@ -85,7 +92,9 @@ def _make_signal(token) -> tuple[str, str]:
     return ideas["items"][0]["id"], ticker
 
 
-def _configure(token, ticker, *, max_trades=10):
+# default cap is effectively unlimited: the day counter is tenant-wide and
+# accumulates across suite runs; the cap test sets its own tight limit
+def _configure(token, ticker, *, max_trades=1000000):
     code, body = _req("PUT", "/v1/admin/execution-config", token, {
         "broker": "stub", "enabled": True,
         "mandate": {
@@ -109,9 +118,9 @@ def test_live_mode_config_rejected_at_api():
 
 
 def test_two_tap_flow_and_idempotency():
-    token = _admin_token()
+    token = _register()
     signal_id, ticker = _make_signal(token)
-    _configure(token, ticker)
+    _configure(_admin_token(), ticker)
 
     # tap 1: intent — must NOT create an order
     code, intent = _req("POST", f"/v1/ideas/{signal_id}/execute", token,
@@ -159,9 +168,10 @@ def test_unknown_or_expired_intent_places_nothing():
 
 
 def test_kill_switch_blocks_instantly():
-    token = _admin_token()
+    admin = _admin_token()
+    token = _register()
     signal_id, ticker = _make_signal(token)
-    _configure(token, ticker)
+    _configure(admin, ticker)
 
     code, _ = _req("POST", "/v1/execution/halt", token)
     assert code == 202
@@ -170,7 +180,7 @@ def test_kill_switch_blocks_instantly():
     assert code == 422 and "kill switch" in body["detail"]
 
     # a pre-halt intent can't sneak through confirm either
-    code, _ = _req("POST", "/v1/execution/resume", token)
+    code, _ = _req("POST", "/v1/execution/resume", admin)
     assert code == 202
     code, intent = _req("POST", f"/v1/ideas/{signal_id}/execute", token,
                         {"risk_pct": 1.0})
@@ -180,16 +190,97 @@ def test_kill_switch_blocks_instantly():
                       {"intent_token": intent["intent_token"]})
     assert code == 422 and "kill switch" in body["detail"]
     assert _sql(f"SELECT count(*) FROM paper_orders WHERE instrument='{ticker}'") == "0"
-    _req("POST", "/v1/execution/resume", token)
+    _req("POST", "/v1/execution/resume", admin)
+
+
+def _pick_fx_pair() -> str | None:
+    """A real pair whose stub verdict is executable today (seeded by date)."""
+    from harmony_engine.runner import StubRunner
+
+    anchor_date = datetime.now(timezone.utc).date().isoformat()
+
+    def rating(t):
+        async def go():
+            events = [e async for e in StubRunner(speed=0).run(t, anchor_date)]
+            return next(e.data for e in events if e.event == "decision.final")["rating"]
+        return asyncio.run(go())
+
+    return next((p for p in ("XAUUSD", "EURUSD", "GBPUSD", "USDJPY")
+                 if rating(p) != 3), None)
+
+
+def test_position_lifecycle_tp_hit_closes_with_correct_pnl():
+    """DoD: a demo position opens, updates, hits TP, and closes with correct
+    pip and currency P&L — on a real FX/metal pair when today's stub verdict
+    allows, else a stub equity ticker (mechanism is instrument-agnostic)."""
+    token = _register()
+    pair = _pick_fx_pair()
+    if pair:
+        _, created = _req("POST", "/v1/analyses", token, {"ticker": pair})
+        deadline = time.time() + 90
+        while time.time() < deadline:
+            _, a = _req("GET", f"/v1/analyses/{created['id']}", token)
+            if a["status"] in ("completed", "failed"):
+                break
+            time.sleep(2)
+        _, ideas = _req("GET", f"/v1/ideas?status=all&ticker={pair}", token)
+        signal_id, ticker = ideas["items"][0]["id"], pair
+    else:
+        signal_id, ticker = _make_signal(token)
+    _configure(_admin_token(), ticker)
+
+    code, intent = _req("POST", f"/v1/ideas/{signal_id}/execute", token,
+                        {"risk_pct": 0.5})
+    assert code == 200, intent
+    code, order = _req("POST", "/v1/execution/confirm", token,
+                       {"intent_token": intent["intent_token"]})
+    assert code == 201 and order["status"] == "filled"
+    pos_id = _sql(
+        f"SELECT id FROM paper_positions WHERE order_id = '{order['order_id']}'"
+    )
+    assert pos_id
+
+    # force the TP onto the already-crossed side so the next evaluator pass
+    # must close it at the level (long: tp below price; short: tp above)
+    entry, units = map(float, _sql(
+        f"SELECT entry_price || ' ' || units FROM paper_positions WHERE id='{pos_id}'"
+    ).split())
+    tp = round(entry * (0.995 if units > 0 else 1.005), 6)
+    _sql(f"UPDATE paper_positions SET take_profit = {tp} WHERE id = '{pos_id}'")
+    code, _ = _req("POST", "/v1/admin/paper/evaluate", _admin_token())
+    assert code == 202
+
+    deadline = time.time() + 90
+    row = ""
+    while time.time() < deadline:
+        row = _sql(
+            "SELECT status || '|' || coalesce(close_reason,'') || '|' || "
+            "coalesce(close_price::text,'') || '|' || coalesce(realized_pnl::text,'') "
+            f"FROM paper_positions WHERE id = '{pos_id}'"
+        )
+        if row.startswith("closed"):
+            break
+        time.sleep(3)
+    status, reason, close_price, realized = row.split("|")
+    assert status == "closed" and reason == "tp", row
+    # currency P&L is exactly (close - entry) * units at the level
+    assert abs(float(realized) - round((float(close_price) - entry) * units, 2)) < 0.011
+    # owner got the execution notification with pip + currency P&L
+    notif = _sql(
+        "SELECT body FROM notifications WHERE notif_type='execution' "
+        "AND body LIKE '%pips%' ORDER BY created_at DESC LIMIT 1"
+    )
+    assert "pips" in notif and "demo account" in notif
 
 
 def test_mandate_daily_cap_enforced():
-    token = _admin_token()
+    admin = _admin_token()
+    token = _register()
     signal_id, ticker = _make_signal(token)
     # the counter is tenant-wide per day: leave room for exactly one more
-    _configure(token, ticker)
+    _configure(admin, ticker)
     _, status = _req("GET", "/v1/execution/status", token)
-    _configure(token, ticker, max_trades=status["capacity"]["trades_today"] + 1)
+    _configure(admin, ticker, max_trades=status["capacity"]["trades_today"] + 1)
 
     code, intent = _req("POST", f"/v1/ideas/{signal_id}/execute", token,
                         {"risk_pct": 0.5})
