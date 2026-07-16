@@ -153,9 +153,19 @@ async def _set_alpha(redis, signal: Signal) -> None:
     move = await benchmark_move_between(
         redis, benchmark, signal.created_at, signal.closed_at
     )
-    signal.alpha_vs_spy = alpha_for(
+    signal.alpha_vs_spy = _clamp_pct(alpha_for(
         signal.direction, float(signal.realized_move_pct), move
-    )
+    ))
+
+
+def _clamp_pct(value: float | None) -> float | None:
+    """Clamp to the Numeric(8,4) column range. A signal whose levels are on a
+    wildly different scale than its price feed (bad data, synthetic rows)
+    must degrade to a saturated value — never overflow and kill the whole
+    evaluate pass for the tenant."""
+    if value is None:
+        return None
+    return round(max(-9999.9999, min(9999.9999, value)), 4)
 
 
 def _close(signal: Signal, status: str, price: float, now: datetime) -> None:
@@ -166,7 +176,7 @@ def _close(signal: Signal, status: str, price: float, now: datetime) -> None:
     move = (price - base) / base * 100 if base else 0.0
     if signal.direction == "sell":
         move = -move  # a short wins when price falls
-    signal.realized_move_pct = round(move, 4)
+    signal.realized_move_pct = _clamp_pct(move)
     signal.outcome = "win" if move > 1 else "loss" if move < -1 else "neutral"
 
 

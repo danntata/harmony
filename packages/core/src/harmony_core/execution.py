@@ -24,7 +24,8 @@ from .instruments import classify, decimals_for
 # ── structural practice-only guard ──────────────────────────────────────
 # The ONLY broker host this codebase can talk to. There is deliberately no
 # parameter, env var, or config field that overrides it. OANDA's live API
-# lives on a different host (api-fxtrade.oanda.com) that never appears here.
+# lives on a different host whose name never appears in shipped source
+# (CI grep-asserted by test_no_live_code_paths).
 OANDA_PRACTICE_HOST = "https://api-fxpractice.oanda.com"
 
 ALLOWED_BROKERS = ("stub", "oanda_practice")
@@ -282,6 +283,79 @@ def default_execution_config() -> dict:
     """Dev default: stub broker, so the whole flow works keyless in compose."""
     return {"broker": os.environ.get("EXECUTION_BROKER", "stub"),
             "environment": "practice"}
+
+
+# ── track-record gate (VT-C: automation earns its way in) ───────────────
+
+# Conservative defaults; tenant-configurable via execution_configs.mandate
+# under the "automation" key. Fail-closed like everything else here.
+GATE_DEFAULTS = {
+    "min_closed_trades": 30,
+    "min_expectancy": 0.0,          # strictly positive required
+    "max_drawdown_usd": 5000.0,     # worst peak-to-trough of cohort equity
+}
+
+
+async def cohort_track_record(session, instrument: str, timeframe: str | None) -> dict:
+    """Rolling paper performance for one (instrument, timeframe) cohort,
+    computed from closed paper_positions (signal lineage supplies the
+    timeframe)."""
+    from sqlalchemy import select as _select
+
+    from .models import PaperPosition, Signal
+
+    query = (
+        _select(PaperPosition.realized_pnl, PaperPosition.closed_at)
+        .join(Signal, Signal.id == PaperPosition.signal_id, isouter=True)
+        .where(PaperPosition.status == "closed",
+               PaperPosition.instrument == instrument)
+        .order_by(PaperPosition.closed_at)
+    )
+    if timeframe:
+        query = query.where(Signal.timeframe == timeframe)
+    rows = (await session.execute(query)).all()
+    pnls = [float(r.realized_pnl or 0) for r in rows]
+    trades = len(pnls)
+    wins = sum(1 for p in pnls if p > 0)
+    cum = peak = dd = 0.0
+    for p in pnls:
+        cum += p
+        peak = max(peak, cum)
+        dd = max(dd, peak - cum)
+    return {
+        "trades": trades,
+        "win_rate": round(wins / trades, 4) if trades else None,
+        "expectancy": round(sum(pnls) / trades, 2) if trades else None,
+        "realized_pnl": round(sum(pnls), 2),
+        "max_drawdown_usd": round(dd, 2),
+    }
+
+
+def gate_check(track: dict, thresholds: dict | None = None) -> str | None:
+    """Return a denial reason, or None when the cohort has earned automation.
+    Missing thresholds fall back to the conservative defaults; missing track
+    numbers deny."""
+    t = {**GATE_DEFAULTS, **(thresholds or {})}
+    if track["trades"] < int(t["min_closed_trades"]):
+        return (f"needs {int(t['min_closed_trades'])} closed paper trades, "
+                f"has {track['trades']}")
+    if track["expectancy"] is None or track["expectancy"] <= float(t["min_expectancy"]):
+        return f"expectancy {track['expectancy']} is not positive"
+    if track["max_drawdown_usd"] > float(t["max_drawdown_usd"]):
+        return (f"max drawdown ${track['max_drawdown_usd']} exceeds "
+                f"${float(t['max_drawdown_usd'])} bound")
+    return None
+
+
+def in_session_window(cohort, now: datetime | None = None) -> bool:
+    """UTC hour window; None bounds = always on. Wraps midnight."""
+    if cohort.window_start_h is None or cohort.window_end_h is None:
+        return True
+    hour = (now or utcnow()).hour
+    start, end = cohort.window_start_h, cohort.window_end_h
+    if start <= end:
+        return start <= hour < end
+    return hour >= start or hour < end
 
 
 # ── position lifecycle (Demo Portfolio tracking) ─────────────────────────

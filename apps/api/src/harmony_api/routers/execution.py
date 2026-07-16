@@ -23,7 +23,6 @@ from harmony_core.execution import (
 )
 from harmony_core.models import (
     ExecutionConfig,
-    Notification,
     PaperOrder,
     PaperPosition,
     Signal,
@@ -241,17 +240,20 @@ async def confirm_execute(
             units=order.units, entry_price=result.fill_price,
             stop_loss=order.stop_loss, take_profit=order.take_profit,
         ))
+    # VT-C: through the full dispatcher (in-app + push + email, urgent),
+    # not a bare in-app row — the worker job owns channel routing
     side = "long" if intent["direction"] == "buy" else "short"
-    session.add(Notification(
-        tenant_id=auth.tenant_id, user_id=auth.user_id, notif_type="execution",
-        title=f"{intent['instrument']} demo {side} "
-              f"{'filled' if result.status == 'filled' else 'rejected'}",
-        body=(f"Filled {abs(intent['units']):.0f} units at {result.fill_price}"
-              f" · SL {intent['stop_loss']} · TP {intent['take_profit']}"
-              if result.status == "filled"
-              else f"Rejected: {result.reason}"),
-        data={"order_id": str(order.id), "signal_id": intent["signal_id"]},
-    ))
+    await request.app.state.arq.enqueue_job(
+        "notify_execution", str(auth.tenant_id), str(auth.user_id),
+        f"{intent['instrument']} demo {side} "
+        f"{'filled' if result.status == 'filled' else 'rejected'}",
+        (f"Filled {abs(intent['units']):.0f} units at {result.fill_price}"
+         f" · SL {intent['stop_loss']} · TP {intent['take_profit']}"
+         if result.status == "filled"
+         else f"Rejected: {result.reason}"),
+        {"path": "/portfolio", "order_id": str(order.id),
+         "signal_id": intent["signal_id"]},
+    )
     await request.app.state.redis.delete(f"execintent:{body.intent_token}")
     return {"order_id": str(order.id), "status": order.status,
             "fill_price": float(order.fill_price) if order.fill_price else None,
@@ -309,6 +311,137 @@ async def demo_portfolio(auth: Auth, session: TenantSession):
         },
         "equity_curve": curve,
     }
+
+
+# ── VT-C: automation cohorts (track-record-gated scheduled paper trading) ──
+
+
+class CohortIn(BaseModel):
+    instrument: str = Field(min_length=1, max_length=20)
+    timeframe: str = Field(default="1d", pattern="^(15m|1h|4h|1d)$")
+    enabled: bool = False
+    max_auto_per_day: int = Field(default=3, ge=1, le=20)
+    risk_pct: float = Field(default=0.5, gt=0, le=2)
+    window_start_h: int | None = Field(default=None, ge=0, le=23)
+    window_end_h: int | None = Field(default=None, ge=0, le=23)
+
+
+@router.get("/automation/cohorts")
+async def list_cohorts(auth: Auth, session: TenantSession):
+    """Every configured cohort + live track record + gate verdict, plus the
+    thresholds in force — the autonomy dashboard's data source."""
+    from harmony_core.execution import GATE_DEFAULTS, cohort_track_record, gate_check
+    from harmony_core.models import AutomationCohort
+
+    cfg = await _load_config(session, auth)
+    thresholds = {**GATE_DEFAULTS, **(((cfg.mandate if cfg else {}) or {}).get("automation") or {})}
+    rows = (await session.execute(select(AutomationCohort))).scalars().all()
+    out = []
+    for c in rows:
+        track = await cohort_track_record(session, c.instrument, c.timeframe)
+        denial = gate_check(track, thresholds)
+        out.append({
+            "id": str(c.id), "instrument": c.instrument, "timeframe": c.timeframe,
+            "enabled": c.enabled, "max_auto_per_day": c.max_auto_per_day,
+            "risk_pct": float(c.risk_pct),
+            "window_start_h": c.window_start_h, "window_end_h": c.window_end_h,
+            "track_record": track,
+            "eligible": denial is None, "gate_denial": denial,
+        })
+    return {"items": out, "thresholds": thresholds,
+            "execution_enabled": bool(cfg and cfg.enabled),
+            "halted": bool(cfg and cfg.halted)}
+
+
+@router.put("/automation/cohorts")
+async def upsert_cohort(body: CohortIn, auth: Auth, session: TenantSession):
+    """Admin-only. Enabling is refused server-side while the cohort's paper
+    track record is below the gate — not just hidden in the UI (DoD)."""
+    from harmony_core.execution import cohort_track_record, gate_check
+    from harmony_core.models import AutomationCohort
+
+    if auth.role not in ("admin", "super_admin"):
+        raise HTTPException(403, "only an admin can configure automation")
+    cfg = await _load_config(session, auth)
+    if body.enabled and (cfg is None or not cfg.enabled):
+        raise HTTPException(409, "demo execution must be enabled first")
+
+    instrument = body.instrument.upper().strip()
+    if body.enabled:
+        track = await cohort_track_record(session, instrument, body.timeframe)
+        thresholds = ((cfg.mandate or {}) if cfg else {}).get("automation")
+        denial = gate_check(track, thresholds)
+        if denial:
+            raise HTTPException(422, f"track-record gate: {denial}")
+
+    cohort = (
+        await session.execute(
+            select(AutomationCohort).where(
+                AutomationCohort.instrument == instrument,
+                AutomationCohort.timeframe == body.timeframe,
+            )
+        )
+    ).scalar_one_or_none()
+    if cohort is None:
+        cohort = AutomationCohort(
+            tenant_id=auth.tenant_id, instrument=instrument,
+            timeframe=body.timeframe, created_by=auth.user_id,
+        )
+        session.add(cohort)
+    cohort.enabled = body.enabled
+    cohort.max_auto_per_day = body.max_auto_per_day
+    cohort.risk_pct = body.risk_pct
+    cohort.window_start_h = body.window_start_h
+    cohort.window_end_h = body.window_end_h
+    await session.flush()
+    return {"id": str(cohort.id), "enabled": cohort.enabled}
+
+
+@router.post("/automation/cohorts/{cohort_id}/halt", status_code=202)
+async def halt_cohort(cohort_id: uuid.UUID, auth: Auth, session: TenantSession):
+    """One-tap 'halt this cohort' from the auto-order notification —
+    any member, instantly."""
+    from harmony_core.models import AutomationCohort
+
+    cohort = await session.get(AutomationCohort, cohort_id)
+    if cohort is None:
+        raise HTTPException(404, "cohort not found")
+    cohort.enabled = False
+    return {"enabled": False}
+
+
+@router.get("/automation/audit")
+async def automation_audit(auth: Auth, session: TenantSession, limit: int = 100):
+    """Joined audit trail: every paper order back to the signal and analysis
+    that produced it, auto vs manual tagged."""
+    rows = (
+        await session.execute(
+            select(PaperOrder, Signal, PaperPosition)
+            .join(Signal, Signal.id == PaperOrder.signal_id, isouter=True)
+            .join(PaperPosition, PaperPosition.order_id == PaperOrder.id,
+                  isouter=True)
+            .order_by(PaperOrder.created_at.desc())
+            .limit(min(limit, 500))
+        )
+    ).all()
+    return {"items": [
+        {
+            "order_id": str(o.id),
+            "auto": o.idempotency_key.startswith("auto-"),
+            "instrument": o.instrument, "direction": o.direction,
+            "units": float(o.units), "status": o.status,
+            "fill_price": float(o.fill_price) if o.fill_price else None,
+            "broker_txn_id": o.broker_txn_id,
+            "signal_id": str(o.signal_id) if o.signal_id else None,
+            "analysis_id": str(s.analysis_id) if s else None,
+            "timeframe": s.timeframe if s else None,
+            "rating": s.rating if s else None,
+            "position_status": p.status if p else None,
+            "realized_pnl": float(p.realized_pnl) if p and p.realized_pnl is not None else None,
+            "created_at": o.created_at.isoformat(),
+        }
+        for o, s, p in rows
+    ]}
 
 
 @router.post("/execution/halt", status_code=202)

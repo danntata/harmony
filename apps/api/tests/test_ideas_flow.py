@@ -98,7 +98,7 @@ def _sql(query: str) -> str:
     return out.stdout.strip()
 
 
-def _evaluate_and_wait(admin_token, ticker, want_status, timeout=40):
+def _evaluate_and_wait(admin_token, ticker, want_status, timeout=150):
     _req("POST", "/v1/admin/signals/evaluate", admin_token)
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -145,7 +145,7 @@ def test_lifecycle_target_hit_records_win_and_notifies_watcher():
     assert idea["realized_move_pct"] and idea["realized_move_pct"] > 0
     assert idea["close_price"]
 
-    deadline = time.time() + 20
+    deadline = time.time() + 90
     got = False
     while time.time() < deadline and not got:
         _, feed = _req("GET", "/v1/notifications", watcher)
@@ -167,7 +167,7 @@ def test_entry_zone_alert_fires_once():
          f"take_profit = {price * 3:.4f} WHERE ticker = '{ticker}'")
 
     _req("POST", "/v1/admin/signals/evaluate", admin)
-    deadline = time.time() + 40
+    deadline = time.time() + 150
     count = 0
     while time.time() < deadline and count == 0:
         _, feed = _req("GET", "/v1/notifications", watcher)

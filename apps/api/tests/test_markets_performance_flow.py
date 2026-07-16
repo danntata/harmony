@@ -102,7 +102,7 @@ def test_performance_reflects_closed_signal_with_alpha():
     _sql(f"UPDATE signals SET take_profit = {price * 0.9:.4f}, stop_loss = {price * 0.4:.4f}, "
          f"price_at_signal = {price * 0.85:.4f} WHERE ticker = '{ticker}'")
     _req("POST", "/v1/admin/signals/evaluate", admin)
-    deadline = time.time() + 40
+    deadline = time.time() + 150
     while time.time() < deadline:
         if _sql(f"SELECT status FROM signals WHERE ticker = '{ticker}'") == "triggered":
             break

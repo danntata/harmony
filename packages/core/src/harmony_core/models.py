@@ -19,6 +19,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -501,6 +502,36 @@ class PaperOrder(Base):
     )
 
 
+class AutomationCohort(Base):
+    """VT-C: opt-in scheduled paper execution per (instrument, timeframe)
+    cohort. Enabling is gated server-side on the cohort's paper track record
+    (N≥30 closed trades, positive expectancy, drawdown in bound) — the gate
+    re-runs at every auto-placement, not just at enable time."""
+
+    __tablename__ = "automation_cohorts"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    instrument: Mapped[str] = mapped_column(String(20))
+    timeframe: Mapped[str] = mapped_column(String(4), default="1d")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    max_auto_per_day: Mapped[int] = mapped_column(Integer, default=3)
+    risk_pct: Mapped[float] = mapped_column(Numeric(5, 2), default=0.5)
+    # UTC session window; orders outside it are skipped (None = always)
+    window_start_h: Mapped[int | None] = mapped_column(Integer, default=None)
+    window_end_h: Mapped[int | None] = mapped_column(Integer, default=None)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), default=None)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "instrument", "timeframe",
+                         name="uq_automation_cohort"),
+    )
+
+
 class PaperPosition(Base):
     """Open/closed demo positions rolled up from fills; the Demo Portfolio
     surface and VT-C's outcome loop read these. Never commingled with the
@@ -656,4 +687,5 @@ RLS_TABLES = (
     "execution_configs",
     "paper_orders",
     "paper_positions",
+    "automation_cohorts",
 )

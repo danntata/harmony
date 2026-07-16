@@ -118,6 +118,59 @@ def test_position_sizing_risks_the_right_amount():
     assert position_size_units("EURUSD", 1.0850, 100000, 1.0, 0) == 0
 
 
+def test_track_record_gate_fail_closed():
+    from harmony_core.execution import gate_check
+
+    good = {"trades": 30, "win_rate": 0.6, "expectancy": 12.5,
+            "realized_pnl": 375.0, "max_drawdown_usd": 800.0}
+    assert gate_check(good) is None
+    assert "closed paper trades" in gate_check({**good, "trades": 29})
+    assert "not positive" in gate_check({**good, "expectancy": 0.0})
+    assert "not positive" in gate_check({**good, "expectancy": None})
+    assert "drawdown" in gate_check({**good, "max_drawdown_usd": 5001.0})
+    # tenant-tightened thresholds are honored
+    assert "closed paper trades" in gate_check(good, {"min_closed_trades": 50})
+
+
+def test_session_window():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from harmony_core.execution import in_session_window
+
+    at = lambda h: datetime(2026, 7, 16, h, 30, tzinfo=timezone.utc)  # noqa: E731
+    always = SimpleNamespace(window_start_h=None, window_end_h=None)
+    day = SimpleNamespace(window_start_h=8, window_end_h=17)
+    overnight = SimpleNamespace(window_start_h=22, window_end_h=6)
+    assert in_session_window(always, at(3))
+    assert in_session_window(day, at(8)) and not in_session_window(day, at(17))
+    assert in_session_window(overnight, at(23)) and in_session_window(overnight, at(5))
+    assert not in_session_window(overnight, at(12))
+
+
+def test_no_live_code_paths():
+    """CI grep (VT-C DoD): the live-broker host must not appear anywhere in
+    shipped source — only this test and the docs may name it, as the thing
+    that must not exist."""
+    import pathlib
+
+    live_host = "api-fx" + "trade.oanda.com"  # split so this file never matches
+    repo = pathlib.Path(__file__).resolve().parents[3]
+    offenders = []
+    for base in ("packages", "apps", "infra"):
+        for path in (repo / base).rglob("*"):
+            if path.suffix not in (".py", ".ts", ".tsx", ".yaml", ".yml", ".toml"):
+                continue
+            if "tests" in path.parts or "node_modules" in path.parts:
+                continue
+            try:
+                if live_host in path.read_text(errors="ignore"):
+                    offenders.append(str(path.relative_to(repo)))
+            except OSError:
+                continue
+    assert not offenders, f"live-broker host found in shipped source: {offenders}"
+
+
 def test_stub_broker_fills_deterministically():
     async def go():
         broker = StubBroker()

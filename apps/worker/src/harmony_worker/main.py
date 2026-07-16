@@ -248,6 +248,10 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
                         error=f"tenant daily validation quota exceeded ({quota}/day)",
                     ))
                     await session.commit()
+                    # terminal for validation purposes — automation may still look
+                    await ctx["arq_pool"].enqueue_job(
+                        "maybe_auto_execute", str(signal.id), tenant_id
+                    )
                 else:
                     await ctx["arq_pool"].enqueue_job(
                         "validate_signal", str(signal.id), tenant_id,
@@ -407,6 +411,191 @@ async def evaluate_all_signals(ctx) -> None:
                 )
 
 
+async def notify_execution(
+    ctx, tenant_id: str, user_id: str, title: str, body: str, data: dict
+) -> None:
+    """VT-C: execution events (order placed/filled/rejected) go through the
+    FULL dispatcher — in-app + push + email, urgent (quiet-hours and
+    cap-exempt) — instead of a bare in-app row. Enqueued by the API's
+    confirm step so the request stays fast."""
+    await dispatch(
+        ctx, _tenant_session, uuid.UUID(tenant_id), uuid.UUID(user_id),
+        "execution", title, body, data,
+    )
+
+
+AUTO_CONVICTION_THRESHOLD = float(os.environ.get("AUTO_CONVICTION_THRESHOLD", "0.65"))
+
+
+async def maybe_auto_execute(ctx, signal_id: str, tenant_id: str) -> None:
+    """VT-C scheduled paper execution. Runs when a signal's validation reaches
+    a terminal state. Every gate re-checks here (not just at enable time):
+    cohort enabled + track record + conviction + session window + per-day auto
+    cap + mandate + kill switch. Idempotency key `auto-{signal_id}` makes
+    placement at-most-once even if this job is redelivered mid-crash."""
+    from datetime import date as _date
+
+    from sqlalchemy import func
+    from harmony_core.execution import (
+        check_mandate, cohort_track_record, gate_check, in_session_window,
+        make_broker, position_size_units,
+    )
+    from harmony_core.models import (
+        AutomationCohort, ExecutionConfig, PaperOrder, PaperPosition, Signal,
+        SignalValidation,
+    )
+
+    sid, tid = uuid.UUID(signal_id), uuid.UUID(tenant_id)
+    async with _tenant_session(ctx, tid) as session:
+        signal = await session.get(Signal, sid)
+        if (signal is None or signal.status != "active"
+                or signal.direction not in ("buy", "sell")
+                or signal.stop_loss is None):
+            return
+        cfg = await session.get(ExecutionConfig, tid)
+        if cfg is None or not cfg.enabled or cfg.halted:
+            return
+        cohort = (
+            await session.execute(
+                select(AutomationCohort).where(
+                    AutomationCohort.instrument == signal.ticker,
+                    AutomationCohort.timeframe == (signal.timeframe or "1d"),
+                    AutomationCohort.enabled.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if cohort is None or not in_session_window(cohort):
+            return
+
+        # track-record gate re-checked at every placement
+        track = await cohort_track_record(
+            session, signal.ticker, signal.timeframe or "1d"
+        )
+        thresholds = (cfg.mandate or {}).get("automation")
+        if gate_check(track, thresholds):
+            return
+
+        # conviction: composite when the quant desk answered, else Harmony's own
+        validation = (
+            await session.execute(
+                select(SignalValidation).where(SignalValidation.signal_id == sid)
+            )
+        ).scalar_one_or_none()
+        conviction = None
+        if validation is not None and validation.conviction_score is not None:
+            conviction = float(validation.conviction_score)
+        elif signal.confidence is not None:
+            conviction = float(signal.confidence)
+        if conviction is None or conviction < AUTO_CONVICTION_THRESHOLD:
+            return
+
+        # per-cohort daily auto cap
+        auto_today = (
+            await session.execute(
+                select(func.count()).select_from(PaperOrder).where(
+                    PaperOrder.instrument == signal.ticker,
+                    PaperOrder.idempotency_key.like("auto-%"),
+                    PaperOrder.created_at >= func.date_trunc("day", func.now()),
+                )
+            )
+        ).scalar_one()
+        if auto_today >= cohort.max_auto_per_day:
+            return
+
+        price = float(signal.price_at_signal or signal.entry_high or signal.entry_low)
+        broker = make_broker({"broker": cfg.broker, "environment": "practice",
+                              **({"account_ref": cfg.account_ref} if cfg.account_ref else {})})
+        account = await broker.get_account()
+        units = position_size_units(
+            signal.ticker, price, account["balance"], float(cohort.risk_pct),
+            abs(price - float(signal.stop_loss)),
+        )
+        if units <= 0:
+            return
+        if signal.direction == "sell":
+            units = -units
+
+        trades_today = (
+            await session.execute(
+                select(func.count()).select_from(PaperOrder).where(
+                    PaperOrder.created_at >= func.date_trunc("day", func.now())
+                )
+            )
+        ).scalar_one()
+        open_exposure = (
+            await session.execute(
+                select(func.coalesce(
+                    func.sum(PaperPosition.units * PaperPosition.entry_price), 0
+                )).where(PaperPosition.status == "open")
+            )
+        ).scalar_one()
+        denial = check_mandate(
+            cfg.mandate or {}, instrument=signal.ticker, units=units,
+            notional_usd=abs(units) * price,
+            open_exposure_usd=float(open_exposure),
+            trades_today=int(trades_today), halted=cfg.halted,
+        )
+        if denial:
+            log.info("auto-execute denied for %s: %s", signal.ticker, denial)
+            return
+
+        owner = cohort.created_by
+        if owner is None:
+            analysis = await session.get(Analysis, signal.analysis_id)
+            owner = analysis.user_id if analysis else None
+        if owner is None:
+            return  # nobody to own/audit the auto order — fail closed
+
+        idem = f"auto-{signal_id}"
+        result = await broker.place_order(
+            instrument=signal.ticker, units=units, reference_price=price,
+            stop_loss=float(signal.stop_loss),
+            take_profit=float(signal.take_profit) if signal.take_profit else None,
+            idempotency_key=idem,
+        )
+        order = PaperOrder(
+            tenant_id=tid, user_id=owner,
+            signal_id=sid, idempotency_key=idem, broker=cfg.broker,
+            instrument=signal.ticker, direction=signal.direction, units=units,
+            reference_price=price, stop_loss=signal.stop_loss,
+            take_profit=signal.take_profit, risk_pct=cohort.risk_pct,
+            status="filled" if result.status == "filled" else "rejected",
+            broker_txn_id=result.broker_txn_id, fill_price=result.fill_price,
+            reject_reason=result.reason,
+        )
+        session.add(order)
+        try:
+            await session.flush()
+        except Exception:  # noqa: BLE001 — unique idempotency_key: already placed
+            await session.rollback()
+            log.info("auto-execute replay suppressed for signal %s", signal_id)
+            return
+        if result.status == "filled":
+            session.add(PaperPosition(
+                tenant_id=tid, user_id=order.user_id, signal_id=sid,
+                order_id=order.id, instrument=order.instrument,
+                direction=order.direction, units=order.units,
+                entry_price=result.fill_price, stop_loss=order.stop_loss,
+                take_profit=order.take_profit,
+            ))
+        await session.commit()
+
+    side = "long" if units > 0 else "short"
+    await dispatch(
+        ctx, _tenant_session, tid, owner,
+        "execution",
+        f"AUTO: {signal.ticker} demo {side} "
+        f"{'filled' if result.status == 'filled' else 'rejected'}",
+        (f"Scheduled execution placed {abs(units):.0f} units at "
+         f"{result.fill_price} (conviction {round(conviction * 100)}%). "
+         f"One tap halts this cohort."
+         if result.status == "filled" else f"Rejected: {result.reason}"),
+        {"path": "/autonomy", "signal_id": signal_id,
+         "cohort_instrument": signal.ticker,
+         "cohort_timeframe": signal.timeframe or "1d"},
+    )
+
+
 async def evaluate_paper_trading(ctx) -> None:
     """Demo Portfolio lifecycle (VT-B): refresh unrealized P&L on open paper
     positions and close them on TP/SL touch, notifying the position owner
@@ -433,7 +622,9 @@ async def evaluate_paper_trading(ctx) -> None:
                 f"{p.instrument} demo {side} closed — {outcome}",
                 f"Closed at {ev['close_price']} · {ev['pips']} pips · "
                 f"{sign}${abs(ev['pnl']):,.2f} realized (demo account)",
-                {"path": "/portfolio"},
+                {"path": "/portfolio",
+                 "signal_id": str(p.signal_id) if p.signal_id else None,
+                 "position_id": str(p.id)},
             )
 
 
@@ -748,7 +939,8 @@ class WorkerSettings:
     functions = [
         run_analysis, evaluate_all_signals, send_daily_digest,
         backfill_alpha, run_backtest, reap_stuck_analyses, purge_retained_data,
-        run_scheduled_analyses, evaluate_paper_trading,
+        run_scheduled_analyses, evaluate_paper_trading, notify_execution,
+        maybe_auto_execute,
     ]
     cron_jobs = [
         # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe

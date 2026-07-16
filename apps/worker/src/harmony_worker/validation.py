@@ -133,6 +133,9 @@ async def validate_signal(ctx, signal_id: str, tenant_id: str) -> None:
             row.completed_at = utcnow()
             await session.commit()
         log.info("validation cache hit for signal %s (key %s…)", sid, key[:12])
+        await ctx["arq_pool"].enqueue_job(
+            "maybe_auto_execute", signal_id, tenant_id, _queue_name="arq:queue"
+        )
         return
 
     # ── live VT run ──────────────────────────────────────────────────────
@@ -175,6 +178,13 @@ async def validate_signal(ctx, signal_id: str, tenant_id: str) -> None:
                 _queue_name=VALIDATION_QUEUE,
                 _defer_by=RETRY_DEFER_SECONDS * attempts,
             )
+        else:
+            # final unavailable is terminal too: automation may proceed on
+            # Harmony's own confidence (documented conviction fallback)
+            await ctx["arq_pool"].enqueue_job(
+                "maybe_auto_execute", signal_id, tenant_id,
+                _queue_name="arq:queue",
+            )
         return
 
     metrics = parse_run_card(card)
@@ -193,6 +203,34 @@ async def validate_signal(ctx, signal_id: str, tenant_id: str) -> None:
         row.formula_version = FORMULA_VERSION
         row.completed_at = utcnow()
         await session.commit()
+
+    # VT-C: validation is terminal — the automation layer may now consider
+    # this signal (it re-runs every gate itself, on the main queue)
+    await ctx["arq_pool"].enqueue_job(
+        "maybe_auto_execute", signal_id, tenant_id, _queue_name="arq:queue"
+    )
+
+    # VT-C lifecycle: signal.validated joins the notification thread when the
+    # composite conviction crosses the threshold — the requester hears that
+    # the quant desk seconded the idea, with a drill-through link.
+    threshold = float(os.environ.get("CONVICTION_NOTIFY_THRESHOLD", "0.6"))
+    if score is not None and score >= threshold:
+        from harmony_core.models import Analysis
+
+        from .notify import dispatch
+
+        async with _tenant_session(ctx, tid) as session:
+            signal = await session.get(Signal, sid)
+            analysis = await session.get(Analysis, signal.analysis_id) if signal else None
+        if signal is not None and analysis is not None and analysis.user_id:
+            await dispatch(
+                ctx, _tenant_session, tid, analysis.user_id,
+                "signal",
+                f"{signal.ticker} validated — conviction {round(score * 100)}%",
+                f"The quant desk backtested this exact setup: composite "
+                f"conviction {round(score * 100)}% (formula {FORMULA_VERSION}).",
+                {"path": f"/validation/{sid}", "signal_id": str(sid)},
+            )
 
     import json
 

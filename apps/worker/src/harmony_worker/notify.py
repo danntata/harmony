@@ -38,7 +38,10 @@ class _SafeVars(dict):
 
 log = logging.getLogger("harmony.notify")
 
-URGENT_TYPES = {"analysis_failed", "price_alert"}  # quiet-hours exempt (docs/10 §10.3)
+# Quiet-hours exempt (docs/10 §10.3). "execution" joined with VT-C: a fill or
+# stop-loss on the demo account is the pipeline's terminal, highest-priority
+# event — it must never be suppressed by quiet hours or the daily cap.
+URGENT_TYPES = {"analysis_failed", "price_alert", "execution"}
 
 
 def _user_channel(user_id) -> str:
@@ -196,7 +199,8 @@ async def dispatch(
             count = await ctx["redis"].incr(cap_key)
             if count == 1:
                 await ctx["redis"].expire(cap_key, 86_400)
-            if count > (settings.max_per_day if settings else 20):
+            if (count > (settings.max_per_day if settings else 20)
+                    and notif_type not in URGENT_TYPES):
                 log.info("daily notification cap hit for user %s", user_id)
                 return
 
