@@ -440,6 +440,102 @@ class TenantProviderKey(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+# ── VT-B: demo execution (paper only — release gate) ────────────────────
+
+
+class ExecutionConfig(Base):
+    """Tenant broker profile. `broker` is constrained to paper brokers at the
+    adapter layer (harmony_core.execution.validate_broker_config); the token
+    is AES-GCM encrypted like provider keys."""
+
+    __tablename__ = "execution_configs"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True
+    )
+    broker: Mapped[str] = mapped_column(String(30), default="stub")
+    account_ref: Mapped[str | None] = mapped_column(String(80), default=None)
+    encrypted_token: Mapped[bytes | None] = mapped_column(LargeBinary, default=None)
+    token_last4: Mapped[str | None] = mapped_column(String(4), default=None)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # paper-only mandate limits (fail-closed: missing key denies)
+    mandate: Mapped[dict] = mapped_column(JSONB, default=dict)
+    halted: Mapped[bool] = mapped_column(Boolean, default=False)  # kill switch
+    halted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class PaperOrder(Base):
+    """One demo order: user → signal → broker transaction, append-only.
+    Created ONLY by the confirm step of the two-tap flow (test-asserted)."""
+
+    __tablename__ = "paper_orders"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    signal_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("signals.id", ondelete="SET NULL"), default=None
+    )
+    idempotency_key: Mapped[str] = mapped_column(String(64), unique=True)
+    broker: Mapped[str] = mapped_column(String(30))
+    instrument: Mapped[str] = mapped_column(String(20), index=True)
+    direction: Mapped[str] = mapped_column(String(4))  # buy | sell
+    units: Mapped[float] = mapped_column(Numeric(14, 2))
+    reference_price: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)
+    stop_loss: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)
+    take_profit: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)
+    risk_pct: Mapped[float | None] = mapped_column(Numeric(5, 2), default=None)
+    status: Mapped[str] = mapped_column(String(12), default="placed")  # placed|filled|rejected
+    broker_txn_id: Mapped[str | None] = mapped_column(String(60), default=None)
+    fill_price: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)
+    reject_reason: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+
+
+class PaperPosition(Base):
+    """Open/closed demo positions rolled up from fills; the Demo Portfolio
+    surface and VT-C's outcome loop read these. Never commingled with the
+    Phase 6 tracked real holdings."""
+
+    __tablename__ = "paper_positions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    signal_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("signals.id", ondelete="SET NULL"), default=None
+    )
+    order_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("paper_orders.id", ondelete="SET NULL"), default=None
+    )
+    instrument: Mapped[str] = mapped_column(String(20), index=True)
+    direction: Mapped[str] = mapped_column(String(4))
+    units: Mapped[float] = mapped_column(Numeric(14, 2))
+    entry_price: Mapped[float] = mapped_column(Numeric(18, 6))
+    stop_loss: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)
+    take_profit: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)
+    status: Mapped[str] = mapped_column(String(8), default="open", index=True)  # open|closed
+    close_price: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)
+    close_reason: Mapped[str | None] = mapped_column(String(20), default=None)  # tp|sl|manual|halt
+    realized_pnl: Mapped[float | None] = mapped_column(Numeric(14, 2), default=None)
+    unrealized_pnl: Mapped[float | None] = mapped_column(Numeric(14, 2), default=None)
+    opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    closed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+
 class NotificationTemplate(Base):
     """Tenant override for notification copy; absent row = platform default."""
 
@@ -474,7 +570,8 @@ class AuditLog(Base):
 
 # ── Notifications (docs/10) ────────────────────────────────────────────
 
-NOTIF_TYPES = ("analysis_complete", "analysis_failed", "signal", "price_alert", "digest")
+NOTIF_TYPES = ("analysis_complete", "analysis_failed", "signal", "price_alert",
+               "digest", "execution")
 OPT_IN_NOTIF_TYPES = {"digest"}  # absent preference row = OFF (everything else = ON)
 CHANNELS = ("in_app", "push", "email")
 
@@ -556,4 +653,7 @@ RLS_TABLES = (
     "signal_validations",
     "strategies",
     "backtests",
+    "execution_configs",
+    "paper_orders",
+    "paper_positions",
 )

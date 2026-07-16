@@ -15,6 +15,7 @@ from .routers import (
     analyses,
     auth,
     dashboard,
+    execution,
     ideas,
     lab,
     markets,
@@ -81,3 +82,4 @@ app.include_router(performance.router, prefix="/v1")
 app.include_router(markets.router, prefix="/v1")
 app.include_router(lab.router, prefix="/v1")
 app.include_router(account.router, prefix="/v1")
+app.include_router(execution.router, prefix="/v1")

@@ -394,6 +394,64 @@ async def usage(auth: Auth, session: TenantSession):
 # ── audit log ───────────────────────────────────────────────────────────
 
 
+class ExecutionConfigIn(BaseModel):
+    broker: str = Field(pattern="^(stub|oanda_practice)$")
+    account_ref: str | None = Field(default=None, max_length=80)
+    api_token: str | None = Field(default=None, max_length=200)
+    enabled: bool = False
+    mandate: dict = Field(default_factory=dict)
+
+
+@router.get("/execution-config")
+async def get_execution_config(auth: Auth, session: TenantSession):
+    from harmony_core.models import ExecutionConfig
+
+    cfg = await session.get(ExecutionConfig, auth.tenant_id)
+    if cfg is None:
+        return {"configured": False}
+    return {
+        "configured": True, "broker": cfg.broker, "account_ref": cfg.account_ref,
+        "token_last4": cfg.token_last4, "enabled": cfg.enabled,
+        "mandate": cfg.mandate, "halted": cfg.halted,
+    }
+
+
+@router.put("/execution-config")
+async def put_execution_config(
+    body: ExecutionConfigIn, auth: Auth, session: TenantSession
+):
+    """Paper brokers only — the adapter guard also re-validates at call time."""
+    from harmony_core.execution import LiveModeRejected, validate_broker_config
+    from harmony_core.models import ExecutionConfig
+
+    try:
+        validate_broker_config(
+            {"broker": body.broker, "environment": "practice",
+             "account_ref": body.account_ref or ""}
+        )
+    except LiveModeRejected as exc:
+        raise HTTPException(422, str(exc)) from None
+    if body.broker == "oanda_practice" and body.enabled and not (
+        body.api_token or body.account_ref
+    ):
+        raise HTTPException(422, "oanda_practice needs account_ref and api_token")
+
+    cfg = await session.get(ExecutionConfig, auth.tenant_id)
+    if cfg is None:
+        cfg = ExecutionConfig(tenant_id=auth.tenant_id)
+        session.add(cfg)
+    cfg.broker = body.broker
+    cfg.account_ref = body.account_ref
+    cfg.enabled = body.enabled
+    cfg.mandate = body.mandate
+    if body.api_token:
+        cfg.encrypted_token = encrypt_secret(body.api_token)
+        cfg.token_last4 = body.api_token[-4:]
+    await _audit(session, auth, "execution_config.updated",
+                 {"broker": body.broker, "enabled": body.enabled})
+    return {"ok": True}
+
+
 @router.get("/validation-stats")
 async def validation_stats(request: Request, auth: Auth, session: TenantSession):
     """VT-A observability: run counts, failure rate, cache hit rate, duration,
