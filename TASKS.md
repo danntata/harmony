@@ -284,6 +284,50 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ---
 
+
+<!-- ═══ FINCEPT ADDENDUM (inserted 2026-07-16, source: TASKS-addendum-fincept.md; last stack addition per Dan) ═══ -->
+
+# TASKS.md — Addendum: Fincept Terminal Operator Tab (Personal Deployment)
+
+**Deployment posture (record in docs/integration-decisions.md):** Harmony is a personal, single-operator system. Under Fincept's dual license, personal individual use falls under the free AGPL-3.0 tier, so FinceptTerminal is deployed as part of this stack.
+
+**What does NOT change:** the automated spine stays TradingAgents → Vibe-Trading (analysis → validation → conviction → demo execution → notifications). Fincept has no programmatic API (roadmapped Q3 2026) and cannot be a pipeline stage. It joins as the **operator command deck**: a human-facing terminal streamed into a Harmony tab, which can *reach into* the pipeline via MCP but is never *driven by* it.
+
+**Positioning:** not a pipeline stage and not sequenced within the workflow. Fincept is a **parallel operator surface attached to Harmony's live state** — it observes and interrogates current state via MCP and may initiate operator-approved actions (e.g. `trigger_analysis`, status changes, notes), but the automated path runs to completion whether or not Fincept is present. Harmony owns all truth; Fincept is one more read/act client, alongside a browser, Claude Desktop, or any future tool. Build order: `[parallel-ok]` with VT-D/ORC-A — new container, new tab, one new API surface; no shared tables.
+
+---
+
+## Phase FIN-A — Fincept Terminal streamed into Harmony
+
+**Approach:** containerize the native Qt6 desktop app on a KasmVNC base image (virtual X11 display + WebSocket streaming) and embed it in Harmony as an authenticated iframe tab. This delivers the exact GUI, every feature, inside the web app. Fincept's own Docker support is labeled CI-only, so expect image iteration — budget for it rather than being surprised by it.
+
+- [ ] **Verify-then-build (first task, mirrors VT-A's pin policy):** confirm FinceptTerminal's repo/release state, exact toolchain pins, and KasmVNC compatibility before the image build; record findings + the AGPL personal-use posture in `docs/integration-decisions.md`.
+- [ ] **`fincept` compose service:** image built on `linuxserver/baseimage-kasmvnc` (or KasmVNC directly): install/build FinceptTerminal per their pinned toolchain (Qt 6.8.3, Python 3.11.9 — respect their exact pins), launch under supervised Xvfb, software-GL fallback flags (`LIBGL_ALWAYS_SOFTWARE=1` if GPU passthrough absent), persistent named volume for Fincept's config/PIN/state, generous CPU/RAM limits, internal network only. **Font trap (do not skip):** Qt6 under headless Xvfb falls back to block glyphs / broken spacing when system fonts are absent — the dashboard renders unreadable. Install `fonts-dejavu` and `fonts-liberation` in the image and run `fc-cache -f -v` in the build. **DoD:** container boots to a rendered, interactive FinceptTerminal with correct fonts/spacing, reachable from inside the compose network; state (PIN, settings, connector keys) survives container restart.
+- [ ] **Idle stream throttling (baseline CPU control):** a streamed X11 app continuously encodes VNC damage maps over WebSocket, so it burns notable CPU even when you're not looking at it. Cap the KasmVNC frame rate low (15–30 FPS) as the steady-state default; document how to raise it for a session if smoother interaction is wanted. **DoD:** measured idle CPU of the fincept service with the tab closed is materially lower with the cap than without, recorded in the resource-hygiene note.
+- [ ] **First-run provisioning doc (`docs/fincept-setup.md`):** one-time interactive setup (PIN auth, data connector keys, theme) performed through the stream and persisted to the volume; documented step-by-step including the software-rendering and font gotchas actually encountered. **DoD:** a volume wipe + doc replay reproduces a working terminal.
+- [ ] **"Terminal" tab in Harmony:** nav entry rendering the KasmVNC stream in an iframe; served only through the reverse proxy behind Harmony's own JWT auth (amended per rule 6: Clerk was replaced by self-hosted auth in Phase 2) (no direct port exposure); fullscreen toggle; connection-lost state with reconnect; frost-glass chrome around the stream, Fincept's own UI untouched inside it. **DoD:** unauthenticated requests to the stream path are rejected; click tab → interactive terminal in under 3 seconds on LAN.
+- [ ] **Resource hygiene:** idle detection note — the Qt app runs continuously in the container; document expected steady-state CPU/RAM and add it to the operator dashboard's service health row alongside vibetrading. **DoD:** Fund Console shows fincept service health.
+- [ ] **Upgrade runbook:** pinned Fincept release in the image; upgrade = deliberate task (rebuild against new tag, replay smoke checklist), mirroring the vibe-trading pin policy. **DoD:** runbook tested once by performing a version bump.
+
+---
+
+## Phase FIN-B — Command-deck wiring (MCP: Fincept reaches the pipeline)
+
+**Context:** Fincept's node editor supports MCP tool integration (it can act as an MCP client). Vibe-Trading already ships `vibe-trading-mcp`. Direction of control: Fincept queries/drives; the pipeline never depends on Fincept. If Fincept's MCP client turns out immature for a given call pattern, the fallback is simply reading Harmony in an adjacent browser tab — nothing downstream blocks on this phase.
+
+**Design note — one service, MCP first:** build this as `apps/operator-api` exposing MCP now. Keep the transport layer separable from the domain logic so REST/WebSocket/GraphQL facades can be added to the *same* service later (Fincept today, Claude Desktop / other clients tomorrow) without standing up a second app. Harmony remains the single source of truth; every client reads from and writes through this one surface.
+
+- [ ] **Operator API (MCP) — read tools:** thin, over existing services — `list_signals` (filter by status incl. contested), `get_signal_thread` (thesis → validation → orders → fills), `explain_signal(id)` (structured per-lens breakdown: technical, fundamental, sentiment, risk, validation, confidence — shaped for Fincept to render as panels), `compare_signals(symbol)` (same instrument across time: now / yesterday / 1w / 1m, so conviction *evolution* is visible), `get_signal_provenance(id)` (the generation graph: which agents/debate/VT-backtest/risk step produced each conclusion — Fincept renders it as a node graph), `get_report`, `get_demo_positions`, `get_performance(cohort)`. Auth via local token; internal network only. **DoD:** MCP inspector exercises every read tool against live data; `explain_signal` and `get_signal_provenance` return structured (not prose-blob) payloads.
+- [ ] **`trigger_analysis` — async fire-and-forget (required, not optional):** a TradingAgents deep-dive runs 30s–several minutes on a LangGraph state machine; a synchronous MCP call *will* time out. `trigger_analysis(symbol, timeframe)` must initiate the run, immediately return `202`-style ack with a `task_id`, and let the operator poll results via `get_signal_thread` / `list_signals`. Reuses existing quota/spend guards. **DoD:** triggering an analysis from Fincept returns a task id in <2s and never blocks the client; the eventual result is retrievable by that id.
+- [ ] **Operator write tools — judgment, not execution:** `set_signal_status(id, {approve|reject|needs_review|escalate|archive})` and `attach_operator_note(id, text)`. Notes and status changes are stored by Harmony, versioned with author + timestamp, surfaced everywhere the signal appears (dashboard, signal card, notification thread) and fed to Phase 10 analytics as institutional memory ("operator overrode; here's why; here's what happened"). This turns Fincept into a real operations console without touching execution. **DoD:** a note attached from Fincept appears on the signal card in the web UI and in the audit thread; a `reject` excludes the signal from automation eligibility.
+- [ ] **Execution guardrail (hard boundary):** the Operator API exposes **no** trade-execution tool — not now, not "later if MCP allows." Execution flows only through the deterministic, audited path (signal → validation → conviction → two-tap demo execution in Harmony). Fincept can trigger analysis, change status, and annotate; it can never place an order. **DoD:** the MCP tool surface contains no order-placing capability; a test asserts the absence.
+- [ ] **Wire Fincept's MCP client:** register the Operator API and `vibe-trading-mcp` in Fincept's node editor / MCP tool configuration (persisted to the fincept volume); document working node-graph patterns in `docs/fincept-mcp.md`. **DoD:** from inside the Terminal tab, a node workflow pulls the contested-signal list, inspects one via `explain_signal`, and triggers a VT backtest via MCP.
+- [ ] **Operator workflow recipes (docs, not code):** three documented command-deck plays — (1) contested-signal deep-dive: pull the thread + provenance into Fincept, cross-examine with its QuantLib modules and agents, then approve/reject with an operator note that flows back into Harmony; (2) pre-event prep: before a red-folder release (NFP/CPI/rate decision), pull watchlist state and run Fincept's macro/geopolitics agents alongside Harmony's scheduled analyses; (3) weekly review: pipeline performance via MCP examined against Fincept's portfolio analytics, using `compare_signals` to see how conviction on core pairs evolved. **DoD:** each play executed once end-to-end and screenshotted into the doc.
+
+---
+
+---
+
 ## Pre-deployment release gate (run before Phase 13)
 
 - [ ] Full E2E in CI against the compose stack: XAUUSD H4 → analysis → signal → VT validation → conviction → demo execution (two taps) → fill → dashboard → notification thread. Repeat for EURUSD-M15, AAPL-D1, an option, BTCUSD-H1.
@@ -291,6 +335,12 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 - [ ] Cost audit: real measured cost per analysis and per validation, by asset class and timeframe, feeding final tier pricing.
 - [ ] Security: VT sidecar unreachable from outside the compose network (verified), broker credentials encrypted at rest, live-mode config rejection tested, `grep` gate confirming no live-execution code path exists.
 - [ ] Docs: `docs/execution-fx.md`, `docs/engine-patches.md`, white-label guide updated with the new FX/validation surfaces.
+
+**Fincept additions to the gate:**
+- [ ] Terminal tab smoke: auth-gated stream loads with correct fonts, interactive input works, container restart recovers state.
+- [ ] Async MCP round-trip in E2E: `trigger_analysis` from an MCP client returns a task id immediately → analysis completes out of band → `get_signal_thread` returns the full thread by that id.
+- [ ] Operator write round-trip: `attach_operator_note` + `set_signal_status(reject)` from Fincept appear on the web signal card and remove the signal from automation eligibility.
+- [ ] Guardrail assertion: the Operator API tool surface contains no order-execution capability.
 
 ---
 
