@@ -361,6 +361,45 @@ class Backtest(Base):
     )
 
 
+class SignalValidation(Base):
+    """VT sidecar second opinion for one signal (VT-A). The signal's own
+    fields are never overwritten; conviction components are stored so the
+    composite score is reproducible after formula bumps."""
+
+    __tablename__ = "signal_validations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    signal_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("signals.id", ondelete="CASCADE"), unique=True
+    )
+    status: Mapped[str] = mapped_column(String(15), default="pending", index=True)
+    vt_run_id: Mapped[str | None] = mapped_column(String(80), default=None)
+    cache_key: Mapped[str | None] = mapped_column(String(64), default=None, index=True)
+    cache_hit: Mapped[bool] = mapped_column(Boolean, default=False)
+    validated_against_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    win_rate: Mapped[float | None] = mapped_column(Numeric(5, 4), default=None)
+    expectancy: Mapped[float | None] = mapped_column(Numeric(10, 4), default=None)
+    max_drawdown_pct: Mapped[float | None] = mapped_column(Numeric(8, 4), default=None)
+    mc_confidence: Mapped[float | None] = mapped_column(Numeric(5, 4), default=None)
+    benchmark_excess: Mapped[float | None] = mapped_column(Numeric(10, 4), default=None)
+    walk_forward: Mapped[dict | None] = mapped_column(JSONB, default=None)
+    artifacts: Mapped[dict] = mapped_column(JSONB, default=dict)
+    conviction_score: Mapped[float | None] = mapped_column(Numeric(5, 4), default=None)
+    conviction_components: Mapped[dict] = mapped_column(JSONB, default=dict)
+    formula_version: Mapped[str | None] = mapped_column(String(10), default=None)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+
 # ── Admin: engine config, provider keys, templates, audit (docs/08) ────
 
 
@@ -514,6 +553,7 @@ RLS_TABLES = (
     "notification_templates",
     "audit_log",
     "signals",
+    "signal_validations",
     "strategies",
     "backtests",
 )

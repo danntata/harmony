@@ -1,0 +1,244 @@
+"""VT-A validation worker: its own arq queue so heavy backtests never
+compete with analysis jobs (separate concurrency cap + timeout).
+
+Failure semantics (the DoD that matters): the VT container dying mid-run
+leaves the signal untouched and the validation row `unavailable`, with a
+deferred retry. Nothing else in the platform notices.
+"""
+
+import logging
+import os
+import uuid
+
+import redis.asyncio as aioredis
+from arq.connections import RedisSettings
+from sqlalchemy import select, text
+
+from harmony_core.db import make_engine, make_session_factory
+from harmony_core.models import Signal, SignalValidation, utcnow
+from harmony_core.vibetrading import (
+    FORMULA_VERSION,
+    VTClient,
+    cache_key,
+    cache_ttl_seconds,
+    composite_conviction,
+    parse_run_card,
+    translate_signal,
+)
+
+log = logging.getLogger("harmony.validation")
+
+VALIDATION_QUEUE = "arq:validation"
+MAX_ATTEMPTS = 3
+RETRY_DEFER_SECONDS = 120
+POLL_INTERVAL = 5
+POLL_TIMEOUT = int(os.environ.get("VT_POLL_TIMEOUT", "600"))  # running backtests take minutes
+# VT's agent dies silently without a working LLM: no run row ever appears.
+# If no run materializes within this window, fail fast → unavailable.
+START_TIMEOUT = int(os.environ.get("VT_START_TIMEOUT", "90"))
+
+
+async def startup(ctx):
+    ctx["engine"] = make_engine()
+    ctx["db"] = make_session_factory(ctx["engine"])
+    ctx["redis"] = aioredis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+
+
+async def shutdown(ctx):
+    await ctx["redis"].aclose()
+    await ctx["engine"].dispose()
+
+
+def _tenant_session(ctx, tenant_id):
+    class _Scoped:
+        async def __aenter__(self):
+            self.session = ctx["db"]()
+            await self.session.__aenter__()
+            await self.session.execute(
+                text("SELECT set_config('app.tenant_id', :tid, false)"),
+                {"tid": str(tenant_id)},
+            )
+            return self.session
+
+        async def __aexit__(self, *exc):
+            return await self.session.__aexit__(*exc)
+
+    return _Scoped()
+
+
+def _signal_dict(signal: Signal) -> dict:
+    return {
+        "ticker": signal.ticker,
+        "timeframe": signal.timeframe or "1d",
+        "direction": signal.direction,
+        "entry_low": signal.entry_low,
+        "entry_high": signal.entry_high,
+        "stop_loss": signal.stop_loss,
+        "take_profit": signal.take_profit,
+        "position_size_pct": signal.position_size_pct,
+    }
+
+
+async def validate_signal(ctx, signal_id: str, tenant_id: str) -> None:
+    import asyncio
+
+    sid, tid = uuid.UUID(signal_id), uuid.UUID(tenant_id)
+
+    async with _tenant_session(ctx, tid) as session:
+        signal = await session.get(Signal, sid)
+        if signal is None or signal.direction == "watch":
+            return
+        row = (
+            await session.execute(
+                select(SignalValidation).where(SignalValidation.signal_id == sid)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = SignalValidation(tenant_id=tid, signal_id=sid)
+            session.add(row)
+        if row.status == "validated":
+            return  # idempotent re-delivery
+        row.attempts = (row.attempts or 0) + 1  # fresh rows: server default not loaded
+        attempts = row.attempts
+        sig = _signal_dict(signal)
+        harmony_confidence = (
+            float(signal.confidence) if signal.confidence is not None else None
+        )
+        key = cache_key(sig)
+        row.cache_key = key
+        await session.commit()
+
+    # ── cache: identical geometry inside one candle period = one VT run ──
+    cached = await ctx["redis"].get(f"vtcache:{key}")
+    if cached:
+        import json
+
+        payload = json.loads(cached)
+        metrics = payload["metrics"]
+        score, components = composite_conviction(harmony_confidence, metrics)
+        async with _tenant_session(ctx, tid) as session:
+            row = (
+                await session.execute(
+                    select(SignalValidation).where(SignalValidation.signal_id == sid)
+                )
+            ).scalar_one()
+            _apply_metrics(row, metrics, payload.get("artifacts", {}))
+            row.status = "validated"
+            row.cache_hit = True
+            row.vt_run_id = payload.get("vt_run_id")
+            row.validated_against_at = utcnow()
+            row.conviction_score = score
+            row.conviction_components = components
+            row.formula_version = FORMULA_VERSION
+            row.completed_at = utcnow()
+            await session.commit()
+        log.info("validation cache hit for signal %s (key %s…)", sid, key[:12])
+        return
+
+    # ── live VT run ──────────────────────────────────────────────────────
+    client = VTClient()
+    try:
+        run_id = await client.submit(translate_signal(sig))
+        now = asyncio.get_event_loop().time
+        start_deadline = now() + START_TIMEOUT
+        deadline = now() + POLL_TIMEOUT
+        while True:
+            status = await client.status(run_id)
+            state = str(status.get("status", "")).lower()
+            if state in ("completed", "done", "success", "finished"):
+                break
+            if state in ("failed", "error", "cancelled"):
+                raise RuntimeError(f"VT run {run_id} {state}: {status.get('reason', '')}")
+            if state == "pending" and now() > start_deadline:
+                raise TimeoutError(
+                    f"VT attempt {run_id} produced no run within {START_TIMEOUT}s "
+                    "(agent LLM not configured?)"
+                )
+            if now() > deadline:
+                raise TimeoutError(f"VT run {run_id} exceeded {POLL_TIMEOUT}s")
+            await asyncio.sleep(POLL_INTERVAL)
+        card = await client.run_card(run_id)
+    except Exception as exc:  # noqa: BLE001 — VT down/slow must never hurt the signal
+        log.warning("validation unavailable for signal %s: %s", sid, exc)
+        async with _tenant_session(ctx, tid) as session:
+            row = (
+                await session.execute(
+                    select(SignalValidation).where(SignalValidation.signal_id == sid)
+                )
+            ).scalar_one()
+            row.status = "unavailable"
+            row.error = str(exc)[:500]
+            await session.commit()
+        if attempts < MAX_ATTEMPTS:
+            await ctx["arq_pool"].enqueue_job(
+                "validate_signal", signal_id, tenant_id,
+                _queue_name=VALIDATION_QUEUE,
+                _defer_by=RETRY_DEFER_SECONDS * attempts,
+            )
+        return
+
+    metrics = parse_run_card(card)
+    score, components = composite_conviction(harmony_confidence, metrics)
+    async with _tenant_session(ctx, tid) as session:
+        row = (
+            await session.execute(
+                select(SignalValidation).where(SignalValidation.signal_id == sid)
+            )
+        ).scalar_one()
+        _apply_metrics(row, metrics, card)
+        row.status = "validated"
+        row.vt_run_id = run_id
+        row.conviction_score = score
+        row.conviction_components = components
+        row.formula_version = FORMULA_VERSION
+        row.completed_at = utcnow()
+        await session.commit()
+
+    import json
+
+    await ctx["redis"].set(
+        f"vtcache:{key}",
+        json.dumps({"metrics": metrics, "artifacts": card, "vt_run_id": run_id},
+                   default=str),
+        ex=cache_ttl_seconds(sig["timeframe"]),
+    )
+    log.info("signal %s validated (run %s, conviction %s)", sid, run_id, score)
+
+
+def _apply_metrics(row: SignalValidation, metrics: dict, artifacts: dict) -> None:
+    row.win_rate = metrics.get("win_rate")
+    row.expectancy = metrics.get("expectancy")
+    row.max_drawdown_pct = metrics.get("max_drawdown_pct")
+    row.mc_confidence = metrics.get("mc_confidence")
+    row.benchmark_excess = metrics.get("benchmark_excess")
+    row.walk_forward = metrics.get("walk_forward")
+    row.artifacts = artifacts
+
+
+async def val_startup(ctx):
+    from arq import create_pool
+
+    await startup(ctx)
+    ctx["arq_pool"] = await create_pool(
+        RedisSettings.from_dsn(os.environ["REDIS_URL"]),
+        default_queue_name=VALIDATION_QUEUE,
+    )
+
+
+async def val_shutdown(ctx):
+    await ctx["arq_pool"].aclose()
+    await shutdown(ctx)
+
+
+class ValidationWorkerSettings:
+    """Dedicated low-priority queue: 1 concurrent backtest, generous timeout."""
+
+    functions = [validate_signal]
+    queue_name = VALIDATION_QUEUE
+    on_startup = val_startup
+    on_shutdown = val_shutdown
+    redis_settings = RedisSettings.from_dsn(
+        os.environ.get("REDIS_URL", "redis://localhost:6379")
+    )
+    max_jobs = int(os.environ.get("VALIDATION_MAX_JOBS", "1"))
+    job_timeout = 900

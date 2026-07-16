@@ -221,11 +221,20 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             # Conviction verdicts become trade ideas (docs/07 module 4)
             from harmony_core.signals import create_signal_from_report
 
-            await create_signal_from_report(
+            signal = await create_signal_from_report(
                 session, ctx["redis"], report_row,
                 timeframe=timeframe, as_of_at=as_of_at,
             )
             await session.commit()
+            # VT-A: every executable signal gets a second opinion on the
+            # dedicated low-priority validation queue
+            if signal is not None and signal.direction != "watch":
+                from .validation import VALIDATION_QUEUE
+
+                await ctx["arq_pool"].enqueue_job(
+                    "validate_signal", str(signal.id), tenant_id,
+                    _queue_name=VALIDATION_QUEUE,
+                )
 
         seq += 1
         await _emit(

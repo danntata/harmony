@@ -112,7 +112,14 @@
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_timeframes_flow.py -q --tb=line)",
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py -q --tb=short)",
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py -q --tb=long)",
-      "Bash(git commit -q -m 'fx-b: full timeframe support — H4 flagship, as-of anchoring, candle-close scheduler *)"
+      "Bash(git commit -q -m 'fx-b: full timeframe support — H4 flagship, as-of anchoring, candle-close scheduler *)",
+      "Bash(curl -s \"https://api.github.com/search/repositories?q=vibe-trading+org:HKUDS\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); [print\\(r['full_name'], '|', r.get\\('description',''\\)[:80], '| stars', r['stargazers_count']\\) for r in d.get\\('items', []\\)]\")",
+      "Bash(curl -s \"https://api.github.com/search/repositories?q=vibe+trading+in:name&sort=stars&per_page=5\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); [print\\(r['full_name'], '|', \\(r.get\\('description'\\) or ''\\)[:80]\\) for r in d.get\\('items', []\\)]\")",
+      "Bash(curl -s https://pypi.org/pypi/vibe-trading-ai/json)",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\('latest:', d['info']['version']\\); print\\('requires:', d['info'].get\\('requires_python'\\)\\); rel=sorted\\(d['releases'].keys\\(\\)\\)[-6:]; print\\('recent:', rel\\)\")",
+      "Bash(.venv/bin/python -m pytest packages/core/tests/test_vibetrading_unit.py -q)"
     ]
   }
 }

@@ -76,6 +76,8 @@ services:
       <<: *backend_env
       # Engine state on the persistent volume (the framework reads these three
       # env vars; there is no single TRADINGAGENTS_HOME knob — verified in source)
+      VIBETRADING_URL: http://vibetrading:8000
+      VT_API_AUTH_KEY: ${VT_API_AUTH_KEY:-dev-vt-internal-key}
       TRADINGAGENTS_RESULTS_DIR: /engine-state/logs
       TRADINGAGENTS_CACHE_DIR: /engine-state/cache # checkpoints live here
       TRADINGAGENTS_MEMORY_LOG_PATH: /engine-state/memory/trading_memory.md
@@ -104,6 +106,45 @@ services:
         condition: service_healthy # api creates tables on startup (alembic later)
     stop_grace_period: 30s
 
+  worker-validation:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile
+      args:
+        ENGINE_REAL: ${ENGINE_REAL:-0}
+    command: ["arq", "harmony_worker.validation.ValidationWorkerSettings"]
+    environment:
+      <<: *backend_env
+      VIBETRADING_URL: http://vibetrading:8000
+      VT_API_AUTH_KEY: ${VT_API_AUTH_KEY:-dev-vt-internal-key}
+    depends_on:
+      api:
+        condition: service_healthy
+    stop_grace_period: 30s
+
+  vibetrading:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: infra/docker/vibetrading.Dockerfile
+    environment:
+      API_AUTH_KEY: ${VT_API_AUTH_KEY:-dev-vt-internal-key}
+      # the VT agent itself needs an LLM to run backtests ([!] credits)
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    # NO published ports — internal network only (VT-A DoD: worker reaches it,
+    # the host cannot). Harmony's API stays the only tenant-aware surface.
+    volumes:
+      - vt_state:/root/.vibe-trading
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+    stop_grace_period: 20s
+
   mailhog:
     restart: unless-stopped
     image: mailhog/mailhog:v1.0.1 # dev SMTP sink; Resend replaces it in prod
@@ -128,6 +169,7 @@ services:
         condition: service_healthy
 
 volumes:
+  vt_state:
   pg_data:
   redis_data:
   engine_state:
