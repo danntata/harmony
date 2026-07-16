@@ -1,4 +1,7 @@
-from fastapi import APIRouter
+import os
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from harmony_core.models import Analysis, Report, Watchlist, WatchlistItem
@@ -8,6 +11,15 @@ from ..deps import Auth, TenantSession
 router = APIRouter(prefix="/watchlist", tags=["watchlist"])
 
 MAX_ITEMS = 50
+
+# Cadence cost guardrail (FX-B): runs/day at each timeframe (24/5 session)
+RUNS_PER_DAY = {"15m": 96, "1h": 24, "4h": 6, "1d": 1}
+COST_PER_RUN = {"stub": 0.45, "real": 1.50}
+
+
+def _est_cost_per_day(timeframe: str) -> float:
+    mode = os.environ.get("ENGINE_MODE", "stub")
+    return round(RUNS_PER_DAY[timeframe] * COST_PER_RUN.get(mode, 1.5), 2)
 
 
 async def _default_watchlist(session, auth) -> Watchlist:
@@ -61,6 +73,11 @@ async def get_watchlist(auth: Auth, session: TenantSession):
         "items": [
             {
                 "ticker": i.ticker,
+                "timeframe": i.timeframe,
+                "auto_analyze": i.auto_analyze,
+                "est_cost_per_day": (
+                    _est_cost_per_day(i.timeframe) if i.auto_analyze else None
+                ),
                 "added_at": i.added_at.isoformat(),
                 "decision": latest.get(i.ticker),
                 "last_analyzed": last_analyzed.get(i.ticker),
@@ -86,6 +103,47 @@ async def add_ticker(ticker: str, auth: Auth, session: TenantSession):
         session.add(
             WatchlistItem(watchlist_id=wl.id, ticker=symbol, tenant_id=auth.tenant_id)
         )
+
+
+class ItemConfig(BaseModel):
+    timeframe: str = Field(default="1d", pattern="^(15m|1h|4h|1d)$")
+    auto_analyze: bool = False
+    confirm_cost: bool = False
+
+
+@router.patch("/{ticker}/config")
+async def configure_item(
+    ticker: str, body: ItemConfig, auth: Auth, session: TenantSession
+):
+    """Set an item's timeframe + candle-close auto-analysis. Enabling auto
+    requires confirming the estimated cost/day (FX-B cadence guardrail)."""
+    wl = await _default_watchlist(session, auth)
+    item = await session.get(WatchlistItem, (wl.id, ticker.upper().strip()))
+    if item is None:
+        raise HTTPException(404, "ticker is not on your watchlist")
+
+    estimate = _est_cost_per_day(body.timeframe)
+    if body.auto_analyze and not body.confirm_cost:
+        raise HTTPException(
+            422,
+            detail={
+                "message": (
+                    f"auto-analysis at {body.timeframe} runs "
+                    f"{RUNS_PER_DAY[body.timeframe]}×/day — confirm the estimated "
+                    f"cost with confirm_cost=true"
+                ),
+                "runs_per_day": RUNS_PER_DAY[body.timeframe],
+                "est_cost_per_day_usd": estimate,
+            },
+        )
+    item.timeframe = body.timeframe
+    item.auto_analyze = body.auto_analyze
+    return {
+        "ticker": item.ticker,
+        "timeframe": item.timeframe,
+        "auto_analyze": item.auto_analyze,
+        "est_cost_per_day": estimate if body.auto_analyze else None,
+    }
 
 
 @router.delete("/{ticker}", status_code=204)

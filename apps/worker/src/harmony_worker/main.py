@@ -46,12 +46,16 @@ class ReportBuilder:
 
 
 async def startup(ctx):
+    from arq import create_pool
+
     ctx["engine"] = make_engine()
     ctx["db"] = make_session_factory(ctx["engine"])
     ctx["redis"] = aioredis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    ctx["arq_pool"] = await create_pool(RedisSettings.from_dsn(os.environ["REDIS_URL"]))
 
 
 async def shutdown(ctx):
+    await ctx["arq_pool"].aclose()
     await ctx["redis"].aclose()
     await ctx["engine"].dispose()
 
@@ -153,6 +157,8 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
         ticker, trade_date = analysis.ticker, analysis.trade_date
         asset_class = analysis.asset_class
         owner_id = analysis.user_id
+        timeframe = analysis.timeframe or "1d"
+        as_of_at = analysis.as_of_at
         # Tenant admin config first; the user's per-run snapshot (allowlisted
         # at the API) wins where both set a key (e.g. debate rounds).
         from harmony_core.models import TenantLLMConfig
@@ -172,6 +178,16 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             **(analysis.config_snapshot or {}),
             "asset_class": analysis.asset_class,
         }
+        # FX-B: intraday runs default to 1 debate round (latency/cost) unless
+        # the user explicitly chose a depth; timeframe/as_of flow to the engine
+        from harmony_core.timeframes import DEFAULT_DEBATE_ROUNDS
+
+        if "max_debate_rounds" not in (analysis.config_snapshot or {}):
+            run_config["max_debate_rounds"] = DEFAULT_DEBATE_ROUNDS.get(
+                timeframe, run_config.get("max_debate_rounds", 2)
+            )
+        run_config["timeframe"] = timeframe
+        run_config["as_of"] = as_of_at.isoformat() if as_of_at else ""
 
     await _set_status(ctx, tid, aid, status="running", started_at=utcnow())
     started = time.monotonic()
@@ -205,7 +221,10 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             # Conviction verdicts become trade ideas (docs/07 module 4)
             from harmony_core.signals import create_signal_from_report
 
-            await create_signal_from_report(session, ctx["redis"], report_row)
+            await create_signal_from_report(
+                session, ctx["redis"], report_row,
+                timeframe=timeframe, as_of_at=as_of_at,
+            )
             await session.commit()
 
         seq += 1
@@ -582,10 +601,97 @@ async def reap_stuck_analyses(ctx) -> None:
                 log.warning("reaped %d stuck analyses (tenant %s)", len(stuck), tenant_id)
 
 
+
+
+async def run_scheduled_analyses(ctx) -> None:
+    """Candle-close scheduler (FX-B): every auto-analyze watchlist item fires
+    exactly once per closed candle of its timeframe, respecting the 24/5 FX
+    session calendar, tenant concurrency, and the unique auto-anchor index."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import func
+
+    from harmony_core.instruments import classify
+    from harmony_core.models import Tenant, Watchlist, WatchlistItem
+    from harmony_core.timeframes import due_boundary
+
+    now = datetime.now(timezone.utc)
+    concurrent_cap = int(os.environ.get("TENANT_CONCURRENT_ANALYSES", "3"))
+
+    async with ctx["db"]() as session:
+        tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()
+
+    for tenant_id in tenant_ids:
+        async with _tenant_session(ctx, tenant_id) as session:
+            items = (
+                await session.execute(
+                    select(WatchlistItem, Watchlist.user_id)
+                    .join(Watchlist, Watchlist.id == WatchlistItem.watchlist_id)
+                    .where(WatchlistItem.auto_analyze.is_(True))
+                )
+            ).all()
+            if not items:
+                continue
+            running = (
+                await session.execute(
+                    select(func.count()).select_from(Analysis).where(
+                        Analysis.status.in_(("queued", "running"))
+                    )
+                )
+            ).scalar_one()
+
+            for item, user_id in items:
+                asset_class = classify(item.ticker)
+                boundary = due_boundary(now, item.timeframe, asset_class)
+                if boundary is None:
+                    continue
+                if running >= concurrent_cap:
+                    log.warning(
+                        "scheduler: tenant %s at concurrency cap; %s %s deferred",
+                        tenant_id, item.ticker, item.timeframe,
+                    )
+                    break
+                exists = (
+                    await session.execute(
+                        select(Analysis.id).where(
+                            Analysis.ticker == item.ticker,
+                            Analysis.timeframe == item.timeframe,
+                            Analysis.as_of_at == boundary,
+                            Analysis.source == "auto",
+                        )
+                    )
+                ).scalar_one_or_none()
+                if exists:
+                    continue
+                analysis = Analysis(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                    ticker=item.ticker,
+                    asset_class=asset_class,
+                    trade_date=boundary.date(),
+                    timeframe=item.timeframe,
+                    as_of_at=boundary,
+                    source="auto",
+                )
+                session.add(analysis)
+                try:
+                    await session.commit()
+                except Exception:  # noqa: BLE001 — unique auto-anchor: concurrent tick raced us
+                    await session.rollback()
+                    continue
+                running += 1
+                await ctx["arq_pool"].enqueue_job(
+                    "run_analysis", str(analysis.id), str(tenant_id)
+                )
+                log.info("scheduler: %s %s @ %s enqueued",
+                         item.ticker, item.timeframe, boundary.isoformat())
+
+
 class WorkerSettings:
     functions = [
         run_analysis, evaluate_all_signals, send_daily_digest,
         backfill_alpha, run_backtest, reap_stuck_analyses, purge_retained_data,
+        run_scheduled_analyses,
     ]
     cron_jobs = [
         # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe
@@ -600,6 +706,8 @@ class WorkerSettings:
         cron(purge_retained_data, hour=3, minute=0, second=0),
         # stuck-run reaper until checkpoint resume lands (Phase 1)
         cron(reap_stuck_analyses, minute={5, 35}, second=0),
+        # candle-close scheduler: a minute past each quarter hour (FX-B)
+        cron(run_scheduled_analyses, minute={1, 16, 31, 46}, second=0),
     ]
     on_startup = startup
     on_shutdown = shutdown

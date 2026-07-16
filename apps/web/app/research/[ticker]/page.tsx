@@ -4,6 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import AssetBadge from "../../../components/AssetBadge";
 import Disclaimer from "../../../components/Disclaimer";
+import SessionClock from "../../../components/SessionClock";
 import { AssetClass, hasPips } from "../../../lib/instruments";
 import PriceChart from "../../../components/PriceChart";
 import { API, authFetch, getToken } from "../../../lib/auth";
@@ -65,6 +66,7 @@ export default function ResearchPage() {
   const [latest, setLatest] = useState<ReportFull | null>(null);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [watched, setWatched] = useState(false);
+  const [timeframe, setTimeframe] = useState("1d");
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -94,7 +96,7 @@ export default function ResearchPage() {
       const res = await authFetch(`/v1/analyses`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ticker }),
+        body: JSON.stringify({ ticker, timeframe }),
       });
       if (res.ok) {
         const { id } = await res.json();
@@ -144,13 +146,32 @@ export default function ResearchPage() {
             className="rounded-xl px-4 py-1.5 text-sm font-semibold disabled:opacity-50"
             style={{ background: "var(--steel)", color: "var(--ground)" }}
           >
-            {busy ? "Starting…" : "Run fresh analysis"}
+            {busy ? "Starting…" : `Run ${timeframe.toUpperCase()} analysis`}
           </button>
         </span>
       </div>
 
+      {hasPips(latest?.asset_class) && <SessionClock />}
+
       <div className="glass p-4">
-        <PriceChart ticker={ticker} assetClass={latest?.asset_class} />
+        <div className="mb-2 flex gap-1">
+          {["15m", "1h", "4h", "1d"].map((tf) => (
+            <button
+              key={tf}
+              type="button"
+              onClick={() => setTimeframe(tf)}
+              className="rounded-lg px-2.5 py-1 font-mono text-xs"
+              style={
+                timeframe === tf
+                  ? { background: "var(--steel)", color: "var(--ground)", fontWeight: 700 }
+                  : { color: "var(--ink-3)" }
+              }
+            >
+              {tf.toUpperCase()}
+            </button>
+          ))}
+        </div>
+        <PriceChart ticker={ticker} assetClass={latest?.asset_class} interval={timeframe} />
       </div>
 
       {!loaded ? (

@@ -7,9 +7,19 @@ import { authFetch, getToken } from "../../lib/auth";
 
 type Item = {
   ticker: string;
+  timeframe: string;
+  auto_analyze: boolean;
+  est_cost_per_day: number | null;
   added_at: string;
   decision: { rating?: number; action?: string } | null;
   last_analyzed: string | null;
+};
+
+type PendingConfirm = {
+  ticker: string;
+  timeframe: string;
+  runs_per_day: number;
+  est_cost_per_day_usd: number;
 };
 
 const ACTION_LABEL: Record<string, string> = {
@@ -22,6 +32,7 @@ export default function WatchlistPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [ticker, setTicker] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
 
   async function load() {
     const res = await authFetch("/v1/watchlist");
@@ -47,6 +58,21 @@ export default function WatchlistPage() {
 
   async function remove(symbol: string) {
     await authFetch(`/v1/watchlist/${symbol}`, { method: "DELETE" });
+    load();
+  }
+
+  async function configure(symbol: string, timeframe: string, auto: boolean, confirmed = false) {
+    const res = await authFetch(`/v1/watchlist/${symbol}/config`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ timeframe, auto_analyze: auto, confirm_cost: confirmed }),
+    });
+    if (res.status === 422 && auto) {
+      const body = await res.json();
+      setConfirm({ ticker: symbol, timeframe, ...body.detail });
+      return;
+    }
+    setConfirm(null);
     load();
   }
 
@@ -129,6 +155,25 @@ export default function WatchlistPage() {
                 </span>
               )}
               <span className="ml-auto flex items-center gap-3">
+                <select
+                  value={item.timeframe}
+                  onChange={(e) => configure(item.ticker, e.target.value, item.auto_analyze, true)}
+                  className="glass px-1.5 py-0.5 font-mono text-xs"
+                  aria-label={`Timeframe for ${item.ticker}`}
+                >
+                  {["15m", "1h", "4h", "1d"].map((tf) => (
+                    <option key={tf} value={tf}>{tf.toUpperCase()}</option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => configure(item.ticker, item.timeframe, !item.auto_analyze)}
+                  className="text-xs"
+                  title={item.auto_analyze ? `auto-analyzing every ${item.timeframe} candle (~$${item.est_cost_per_day}/day)` : "enable candle-close auto-analysis"}
+                  style={{ color: item.auto_analyze ? "var(--gold)" : "var(--ink-3)" }}
+                >
+                  {item.auto_analyze ? "⏻ auto ON" : "⏻ auto"}
+                </button>
                 <button
                   type="button"
                   onClick={() => analyze(item.ticker)}
@@ -150,6 +195,29 @@ export default function WatchlistPage() {
             </li>
           ))}
         </ul>
+      )}
+      {confirm && (
+        <div className="glass border-l-4 p-4 text-sm" style={{ borderLeftColor: "var(--gold)" }}>
+          <p>
+            Auto-analyzing <b className="font-mono">{confirm.ticker}</b> at{" "}
+            <b>{confirm.timeframe.toUpperCase()}</b> runs{" "}
+            <b>{confirm.runs_per_day}×/day</b> — estimated{" "}
+            <b className="font-mono">${confirm.est_cost_per_day_usd}/day</b> in engine cost.
+          </p>
+          <span className="mt-2 flex gap-3">
+            <button
+              type="button"
+              onClick={() => configure(confirm.ticker, confirm.timeframe, true, true)}
+              className="rounded-xl px-4 py-1.5 text-xs font-semibold"
+              style={{ background: "var(--gold)", color: "var(--ground)" }}
+            >
+              Confirm ~${confirm.est_cost_per_day_usd}/day
+            </button>
+            <button type="button" onClick={() => setConfirm(null)} className="text-xs underline" style={{ color: "var(--ink-3)" }}>
+              cancel
+            </button>
+          </span>
+        </div>
       )}
       <Disclaimer />
     </div>

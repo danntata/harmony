@@ -15,7 +15,7 @@ function cssVar(name: string, fallback: string): string {
   );
 }
 
-export default function PriceChart({ ticker, assetClass }: { ticker: string; assetClass?: AssetClass }) {
+export default function PriceChart({ ticker, assetClass, interval = "1d" }: { ticker: string; assetClass?: AssetClass; interval?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [source, setSource] = useState<string | null>(null);
 
@@ -50,7 +50,7 @@ export default function PriceChart({ ticker, assetClass }: { ticker: string; ass
       borderVisible: false,
     });
 
-    authFetch(`/v1/tickers/${ticker}/candles`)
+    authFetch(`/v1/tickers/${ticker}/candles?interval=${interval}`)
       .then((r) => r.json())
       .then((d: { source: string; candles: Candle[] }) => {
         if (disposed) return;
@@ -71,14 +71,14 @@ export default function PriceChart({ ticker, assetClass }: { ticker: string; ass
       window.removeEventListener("resize", onResize);
       chart.remove();
     };
-  }, [ticker, assetClass]);
+  }, [ticker, assetClass, interval]);
 
   return (
     <div>
       <div ref={ref} className="w-full" />
       {source && (
         <p className="text-[10px] text-right" style={{ color: "var(--ink-3)" }}>
-          daily candles · {source === "stub" ? "simulated data (dev)" : source}
+          {interval} candles · {source === "stub" ? "simulated data (dev)" : source}
         </p>
       )}
     </div>

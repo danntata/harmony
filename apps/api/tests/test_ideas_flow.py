@@ -113,8 +113,9 @@ def test_conviction_verdict_creates_active_idea():
     token = _register()
     ticker = _conviction_ticker("CV")
     _run(token, ticker)
-    # filter by ticker: the shared dev tenant accumulates signals across runs
-    _, body = _req("GET", f"/v1/ideas?status=active&ticker={ticker}", token)
+    # status=all: the 10-min evaluation cron may legitimately close a fresh
+    # stub signal (candle walk ≠ proposal levels) — this test asserts creation
+    _, body = _req("GET", f"/v1/ideas?status=all&ticker={ticker}", token)
     idea = next((i for i in body["items"] if i["ticker"] == ticker), None)
     assert idea is not None
     assert idea["direction"] == "buy" and idea["rating"] >= 4

@@ -14,11 +14,21 @@ budgets it, paired with an upstream contribution.
 """
 
 import logging
+import os
+from contextvars import ContextVar
 from datetime import datetime
 
 log = logging.getLogger("harmony.engine.patches")
 
 _applied = False
+
+# FX-B: the runner sets the active run's timeframe/as-of before the graph
+# executes; the patched fetch reads it to serve interval bars anchored to the
+# last CLOSED candle (never a forming bar).
+run_context: ContextVar[dict] = ContextVar("harmony_run_context", default={})
+
+_YF_INTERVAL = {"15m": "15m", "1h": "60m", "4h": "60m"}  # 4h resampled from 1h
+_LOOKBACK_DAYS = {"15m": 30, "1h": 90, "4h": 180}
 
 
 def _class_decimals(symbol: str) -> int:
@@ -88,7 +98,67 @@ def apply_engine_patches() -> None:
 
     original = y_finance.get_YFin_data_online
 
+    def _intraday_csv(symbol, canonical, start_date, end_date) -> str | None:
+        """FX-B interval path: fetch 1h/15m bars, resample H4 with proper
+        OHLC aggregation, and cut at the as-of anchor (last CLOSED candle)."""
+        ctx = run_context.get()
+        timeframe = ctx.get("timeframe", "1d")
+        if timeframe not in _YF_INTERVAL:
+            return None
+
+        import pandas as pd
+        import yfinance as yf
+
+        as_of = ctx.get("as_of")  # ISO datetime string (candle close boundary)
+        lookback = _LOOKBACK_DAYS[timeframe]
+        data = yf.download(
+            canonical, period=f"{lookback}d", interval=_YF_INTERVAL[timeframe],
+            progress=False, auto_adjust=False, multi_level_index=False,
+        )
+        if data is None or data.empty:
+            return None
+        if data.index.tz is not None:
+            data.index = data.index.tz_convert("UTC").tz_localize(None)
+
+        if timeframe == "4h":
+            offset_h = int(os.environ.get("CANDLE_ALIGNMENT_OFFSET_H", "0"))
+            data = (
+                data.resample("4h", offset=f"{offset_h}h")
+                .agg({"Open": "first", "High": "max", "Low": "min",
+                      "Close": "last", "Volume": "sum"})
+                .dropna(subset=["Open"])
+            )
+
+        if as_of:
+            # bars whose CLOSE is at or before the anchor — a bar opening at
+            # (anchor - duration) closes exactly at the anchor
+            bar_minutes = {"15m": 15, "1h": 60, "4h": 240}[timeframe]
+            cutoff = pd.Timestamp(as_of).tz_localize(None) - pd.Timedelta(minutes=bar_minutes)
+            data = data[data.index <= cutoff]
+        if data.empty:
+            return None
+
+        decimals = max(_class_decimals(symbol), 2)
+        for col in ("Open", "High", "Low", "Close"):
+            if col in data.columns:
+                data[col] = data[col].round(decimals)
+        label = canonical if canonical == symbol.upper() else f"{canonical} (from {symbol})"
+        header = f"# Stock data for {label} — {timeframe} bars"
+        header += f" anchored to last closed candle {as_of}\n" if as_of else "\n"
+        header += f"# Total records: {len(data)}\n"
+        header += f"# Data retrieved on: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
+        return header + data.to_csv()
+
     def get_YFin_data_online_precise(symbol, start_date, end_date):
+        # PATCH 3 — FX-B timeframes: when the active run is intraday, serve
+        # interval bars anchored to the last closed candle instead of dailies.
+        try:
+            intraday = _intraday_csv(symbol, normalize_symbol(symbol), start_date, end_date)
+            if intraday is not None:
+                return intraday
+        except Exception:  # noqa: BLE001 — interval path is best-effort; dailies still work
+            log.warning("intraday fetch failed for %s; serving daily bars", symbol)
+
         # PATCH 2 — spot gold/silver. Upstream maps XAUUSD→GC=F (COMEX
         # futures), which diverges from broker spot. Route to Twelve Data
         # spot when a key exists; otherwise delegate to the futures proxy

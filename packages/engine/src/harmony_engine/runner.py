@@ -109,11 +109,17 @@ class StubRunner:
         self, ticker: str, trade_date: str, config: dict | None = None
     ) -> AsyncIterator[EngineEvent]:
         overrides = clean_run_config(config)
+        timeframe = (config or {}).get("timeframe", "1d")
+        as_of = (config or {}).get("as_of", "")
         rounds = overrides.get("max_debate_rounds", 2)
         asset_class = (config or {}).get("asset_class", "equity")
         pricing = CLASS_PRICING.get(asset_class, CLASS_PRICING["equity"])
         analysts = CLASS_ANALYSTS.get(asset_class, ANALYSTS)
-        rng = random.Random(f"{ticker}:{trade_date}")
+        seed = f"{ticker}:{trade_date}"
+        if timeframe != "1d":
+            # distinct analyses per candle anchor (FX-B as-of semantics)
+            seed += f":{timeframe}:{as_of}"
+        rng = random.Random(seed)
         price = round(rng.uniform(pricing["lo"], pricing["hi"]), pricing["dp"])
         bullish = rng.random() > 0.35
 
@@ -125,6 +131,9 @@ class StubRunner:
                     "deep_think_llm": "stub-deep",
                     "quick_think_llm": "stub-quick",
                     "max_debate_rounds": rounds,
+                    "asset_class": asset_class,
+                    "timeframe": timeframe,
+                    "as_of": as_of,
                 }
             },
         )

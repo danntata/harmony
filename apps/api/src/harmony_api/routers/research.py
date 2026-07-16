@@ -76,5 +76,9 @@ async def export_report_pdf(ticker: str, auth: Auth, session: TenantSession):
 
 
 @router.get("/tickers/{ticker}/candles")
-async def candles(ticker: str, request: Request, _auth: Auth):
-    return await get_candles(request.app.state.redis, ticker.upper())
+async def candles(
+    ticker: str, request: Request, _auth: Auth, interval: str = "1d"
+):
+    if interval not in ("15m", "1h", "4h", "1d"):
+        raise HTTPException(422, "interval must be one of 15m|1h|4h|1d")
+    return await get_candles(request.app.state.redis, ticker.upper(), interval)

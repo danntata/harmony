@@ -14,6 +14,8 @@ def _serialize(s: Signal) -> dict:
         "analysis_id": str(s.analysis_id),
         "ticker": s.ticker,
         "asset_class": s.asset_class,
+        "timeframe": s.timeframe,
+        "as_of_at": s.as_of_at.isoformat() if s.as_of_at else None,
         "direction": s.direction,
         "rating": s.rating,
         "confidence": float(s.confidence) if s.confidence is not None else None,

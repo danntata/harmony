@@ -20,6 +20,7 @@ class CreateAnalysis(BaseModel):
     ticker: str = Field(min_length=1, max_length=20)
     trade_date: date | None = None
     max_debate_rounds: int | None = Field(default=None, ge=1, le=3)
+    timeframe: str = Field(default="1d", pattern="^(15m|1h|4h|1d)$")
 
 
 def _serialize(a: Analysis) -> dict:
@@ -27,6 +28,9 @@ def _serialize(a: Analysis) -> dict:
         "id": str(a.id),
         "ticker": a.ticker,
         "asset_class": a.asset_class,
+        "timeframe": a.timeframe,
+        "as_of_at": a.as_of_at.isoformat() if a.as_of_at else None,
+        "source": a.source,
         "trade_date": a.trade_date.isoformat(),
         "status": a.status,
         "current_node": a.current_node,
@@ -46,12 +50,21 @@ async def create_analysis(
     await check_tenant_concurrency(session, auth.tenant_id)
 
     ticker = body.ticker.upper().strip().rstrip("+")
+    from datetime import datetime, timezone
+
+    from harmony_core.timeframes import last_closed_boundary
+
+    # FX-B as-of semantics: every run anchors to the last CLOSED candle of
+    # its timeframe — two H4 runs 4h apart get distinct anchors.
+    anchor = last_closed_boundary(datetime.now(timezone.utc), body.timeframe)
     analysis = Analysis(
         tenant_id=auth.tenant_id,
         user_id=auth.user_id,
         ticker=ticker,
         asset_class=classify(ticker),
-        trade_date=body.trade_date or date.today(),
+        timeframe=body.timeframe,
+        as_of_at=anchor,
+        trade_date=body.trade_date or anchor.date(),
         config_snapshot=(
             {"max_debate_rounds": body.max_debate_rounds}
             if body.max_debate_rounds

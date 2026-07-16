@@ -118,6 +118,9 @@ class Analysis(Base):
     ticker: Mapped[str] = mapped_column(String(20))
     asset_class: Mapped[str] = mapped_column(String(10), default="equity", index=True)
     trade_date: Mapped[date] = mapped_column(Date)
+    timeframe: Mapped[str] = mapped_column(String(4), default="1d")
+    as_of_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    source: Mapped[str] = mapped_column(String(10), default="manual")  # manual|auto
     status: Mapped[str] = mapped_column(String(20), default="queued")
     current_node: Mapped[str | None] = mapped_column(String(50), default=None)
     config_snapshot: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -194,6 +197,8 @@ class WatchlistItem(Base):
     )
     ticker: Mapped[str] = mapped_column(String(20), primary_key=True)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    timeframe: Mapped[str] = mapped_column(String(4), default="1d")
+    auto_analyze: Mapped[bool] = mapped_column(Boolean, default=False)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -274,6 +279,8 @@ class Signal(Base):
     ticker: Mapped[str] = mapped_column(String(20), index=True)
     asset_class: Mapped[str] = mapped_column(String(10), default="equity", index=True)
     direction: Mapped[str] = mapped_column(String(10))  # buy|sell|watch
+    timeframe: Mapped[str] = mapped_column(String(4), default="1d")
+    as_of_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     rating: Mapped[int] = mapped_column(Integer)
     confidence: Mapped[float | None] = mapped_column(Numeric(4, 3), default=None)
     entry_low: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)

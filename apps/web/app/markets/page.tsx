@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Disclaimer from "../../components/Disclaimer";
+import SessionClock from "../../components/SessionClock";
 import { authFetch, getToken } from "../../lib/auth";
 
 type Snapshot = { ticker: string; sector?: string; price: number | null; day_pct?: number; week_pct?: number };
@@ -41,6 +42,7 @@ export default function MarketsPage() {
 
   return (
     <div className="flex flex-col gap-5">
+      <SessionClock />
       {/* indices strip */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         {data.indices.map((i) => (

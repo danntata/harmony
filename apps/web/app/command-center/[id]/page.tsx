@@ -51,6 +51,9 @@ const ACTION_LABEL: Record<string, string> = {
 type AnalysisMeta = {
   ticker: string;
   trade_date: string;
+  timeframe?: string;
+  as_of_at?: string | null;
+  source?: string;
   config_snapshot?: { max_debate_rounds?: number };
 };
 
@@ -209,7 +212,10 @@ export default function CommandCenter() {
         <h1 className="font-display text-xl font-semibold">
           {meta?.ticker ?? "…"}
           <span className="ml-2 text-sm font-normal" style={{ color: "var(--ink-3)" }}>
-            {meta?.trade_date}
+            {meta?.timeframe && meta.timeframe !== "1d"
+              ? `${meta.timeframe.toUpperCase()} · candle ${meta.as_of_at ? new Date(meta.as_of_at).toISOString().slice(5, 16).replace("T", " ") + " UTC" : ""}`
+              : meta?.trade_date}
+            {meta?.source === "auto" && " · scheduled"}
           </span>
         </h1>
         <span

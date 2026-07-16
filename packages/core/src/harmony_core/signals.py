@@ -85,7 +85,8 @@ def derive_levels(
 
 
 async def create_signal_from_report(
-    session: AsyncSession, redis, report: Report
+    session: AsyncSession, redis, report: Report,
+    timeframe: str = "1d", as_of_at: datetime | None = None,
 ) -> Signal | None:
     decision = report.decision or {}
     rating = decision.get("rating")
@@ -111,11 +112,21 @@ async def create_signal_from_report(
         else {"entry_low": None, "entry_high": None, "stop_loss": None, "take_profit": None}
     )
     now = datetime.now(timezone.utc)
+    # FX-B timeframe-aware horizon: intraday signals expire after N bars of
+    # their own timeframe (weekend-gap aware); daily keeps the horizon parse.
+    if timeframe != "1d":
+        from .timeframes import bars_expiry
+
+        expires_at = bars_expiry(as_of_at or now, timeframe, report.asset_class)
+    else:
+        expires_at = _horizon_to_expiry(decision.get("horizon"), now)
     signal = Signal(
         tenant_id=report.tenant_id,
         analysis_id=report.analysis_id,
         ticker=report.ticker,
         asset_class=report.asset_class,
+        timeframe=timeframe,
+        as_of_at=as_of_at,
         direction=direction,
         rating=rating,
         confidence=confidence,
@@ -124,7 +135,7 @@ async def create_signal_from_report(
         risk_factors=decision.get("key_risks") or [],
         horizon=decision.get("horizon"),
         price_at_signal=price,
-        expires_at=_horizon_to_expiry(decision.get("horizon"), now),
+        expires_at=expires_at,
         **levels,
     )
     session.add(signal)

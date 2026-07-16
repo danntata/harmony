@@ -104,7 +104,15 @@
       "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py::test_conviction_verdict_creates_active_idea -q --tb=short)",
       "Bash(git commit -q -m 'fx-a\\(1/2\\): asset-class foundation — classifier, pip math, per-class profiles & benchmarks *)",
       "Bash(.venv/bin/python -m pytest packages/engine/tests packages/core/tests apps/api/tests -q)",
-      "Bash(git commit -q -m 'fx-a\\(2/2\\): precision patch, spot gold, macro context, options, class-aware UI *)"
+      "Bash(git commit -q -m 'fx-a\\(2/2\\): precision patch, spot gold, macro context, options, class-aware UI *)",
+      "Bash(.venv/bin/python -m pytest packages/core/tests/test_timeframes_unit.py -q)",
+      "Bash(.venv/bin/python -c ' *)",
+      "Bash(.venv/bin/python -m pytest packages/core/tests -q)",
+      "Bash(.venv/bin/python -c \"import ast; ast.parse\\(open\\('apps/worker/src/harmony_worker/main.py'\\).read\\(\\)\\); print\\('syntax OK'\\)\")",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_timeframes_flow.py -q --tb=line)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py -q --tb=short)",
+      "Bash(HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_ideas_flow.py -q --tb=long)",
+      "Bash(git commit -q -m 'fx-b: full timeframe support — H4 flagship, as-of anchoring, candle-close scheduler *)"
     ]
   }
 }

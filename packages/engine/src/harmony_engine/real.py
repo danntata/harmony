@@ -167,6 +167,14 @@ class RealRunner:
                 if config.get(key):
                     self.config[key] = config[key]
         self.config.update(clean_run_config(config))
+
+        # FX-B: expose the run's timeframe/as-of to the patched data fetch
+        from .patches import run_context
+
+        context_token = run_context.set({
+            "timeframe": (config or {}).get("timeframe", "1d"),
+            "as_of": (config or {}).get("as_of", ""),
+        })
         ta = await asyncio.to_thread(self._build_graph, asset_class, ticker)
 
         yield EngineEvent(
@@ -310,3 +318,5 @@ class RealRunner:
             )
         except Exception:  # noqa: BLE001 — memory failures must not kill a done run
             log.exception("post-run memory/log steps failed for %s %s", ticker, trade_date)
+        finally:
+            run_context.reset(context_token)
