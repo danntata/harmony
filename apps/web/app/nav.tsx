@@ -71,6 +71,11 @@ export default function AuthNav() {
             Autonomy
           </a>
           {isAdmin && (
+            <a href="/terminal" className="hover:underline" style={{ color: "var(--gold)" }}>
+              Terminal
+            </a>
+          )}
+          {isAdmin && (
             <a href="/admin" className="hover:underline" style={{ color: "var(--gold)" }}>
               Admin
             </a>

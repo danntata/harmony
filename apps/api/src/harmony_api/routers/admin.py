@@ -1,3 +1,4 @@
+import os
 import uuid
 from datetime import date, timedelta
 
@@ -511,6 +512,35 @@ async def validation_stats(request: Request, auth: Auth, session: TenantSession)
         "quota_per_day": quota,
         "quota_used_today": int(used_today or 0),
     }
+
+
+@router.get("/services")
+async def service_health(auth: Auth):
+    """Sidecar health row for the operator dashboard (FIN-A resource
+    hygiene): the streamed Qt app and the validation engine run continuously
+    — surface their reachability and latency."""
+    import time
+
+    import httpx
+
+    targets = {
+        "vibetrading": os.environ.get("VIBETRADING_URL", "http://vibetrading:8000") + "/health",
+        "fincept": os.environ.get("FINCEPT_URL", "http://fincept:3000") + "/",
+    }
+    out = {}
+    async with httpx.AsyncClient(timeout=5) as client:
+        for name, url in targets.items():
+            started = time.monotonic()
+            try:
+                res = await client.get(url)
+                out[name] = {
+                    "healthy": res.status_code < 500,
+                    "status_code": res.status_code,
+                    "latency_ms": int((time.monotonic() - started) * 1000),
+                }
+            except httpx.HTTPError as exc:
+                out[name] = {"healthy": False, "error": type(exc).__name__}
+    return out
 
 
 @router.get("/audit-log")

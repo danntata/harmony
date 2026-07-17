@@ -1,0 +1,7 @@
+#!/bin/bash
+# KasmVNC autostart: run FinceptTerminal under the streamed X session.
+# The AppImage payload (bundled Qt 6.8) is extracted to /opt/fincept at
+# build time; AppRun wires its LD_LIBRARY_PATH/plugin paths. Software GL +
+# XCB are set at the image level; HOME comes from the s6 user (abc) whose
+# /config is the persistent volume.
+exec /opt/fincept/AppRun

@@ -54,6 +54,7 @@ services:
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VIBETRADING_URL: http://vibetrading:8000
       VT_API_AUTH_KEY: ${VT_API_AUTH_KEY:-dev-vt-internal-key}
+      FINCEPT_URL: http://fincept:3000
     ports:
       - "8000:8000"
     depends_on:
@@ -147,6 +148,34 @@ services:
       start_period: 60s
     stop_grace_period: 20s
 
+  fincept:
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: infra/docker/fincept.Dockerfile
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      TZ: ${TZ:-UTC}
+      # Serve the whole KasmVNC app under the proxy prefix so its client
+      # opens the VNC socket at /v1/terminal/websockify (not the root path,
+      # which the API cannot claim cleanly)
+      SUBFOLDER: /v1/terminal/
+      # Idle stream throttling (FIN-A DoD): a streamed X11 app burns CPU
+      # encoding damage maps even when nobody watches — cap steady-state FPS.
+      # Raise per session via the KasmVNC client settings if needed.
+      KASM_VNC_MAX_FPS: ${FINCEPT_MAX_FPS:-20}
+    # NO published ports — the stream is only reachable through Harmony's
+    # authenticated proxy (Terminal tab), never directly from the host.
+    volumes:
+      - fincept_state:/config
+    shm_size: "1gb" # Qt WebEngine/Chromium-style renderers need real shm
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+    stop_grace_period: 20s
+
   mailhog:
     restart: unless-stopped
     image: mailhog/mailhog:v1.0.1 # dev SMTP sink; Resend replaces it in prod
@@ -171,6 +200,7 @@ services:
         condition: service_healthy
 
 volumes:
+  fincept_state:
   vt_state:
   pg_data:
   redis_data:

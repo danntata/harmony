@@ -26,6 +26,7 @@ from .routers import (
     public,
     research,
     shadow,
+    terminal,
     watchlist,
 )
 
@@ -87,3 +88,5 @@ app.include_router(account.router, prefix="/v1")
 app.include_router(execution.router, prefix="/v1")
 app.include_router(alpha.router, prefix="/v1")
 app.include_router(shadow.router, prefix="/v1")
+app.include_router(terminal.router, prefix="/v1")
+app.include_router(terminal.root_router)  # /websockify — see terminal.py

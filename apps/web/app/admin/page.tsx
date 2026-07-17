@@ -476,7 +476,32 @@ function UsageTab() {
         Full cost/latency analytics arrive with the observability phase (Langfuse).
       </p>
       <ValidationStats />
+      <ServiceHealth />
     </Section>
+  );
+}
+
+function ServiceHealth() {
+  const [services, setServices] = useState<Record<string, { healthy: boolean; latency_ms?: number; error?: string }> | null>(null);
+  useEffect(() => {
+    authFetch("/v1/admin/services").then((r) => r.json()).then(setServices).catch(() => {});
+  }, []);
+  if (!services) return null;
+  return (
+    <div className="flex flex-col gap-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
+      <h3 className="text-sm font-semibold">Sidecar services</h3>
+      <div className="flex flex-wrap gap-6 text-sm">
+        {Object.entries(services).map(([name, s]) => (
+          <span key={name} className="flex items-center gap-1.5">
+            <span aria-hidden style={{ color: s.healthy ? "var(--gain)" : "var(--loss)" }}>●</span>
+            {name}
+            <span className="font-mono text-xs" style={{ color: "var(--ink-3)" }}>
+              {s.healthy ? `${s.latency_ms}ms` : (s.error ?? "down")}
+            </span>
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 
