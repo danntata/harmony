@@ -224,7 +224,15 @@ def test_position_lifecycle_tp_hit_closes_with_correct_pnl():
                 break
             time.sleep(2)
         _, ideas = _req("GET", f"/v1/ideas?status=all&ticker={pair}", token)
-        signal_id, ticker = ideas["items"][0]["id"], pair
+        active = next((i for i in ideas["items"]
+                       if i["status"] == "active" and i["direction"] in ("buy", "sell")
+                       and i["stop_loss"] is not None), None)
+        if active:
+            signal_id, ticker = active["id"], pair
+        else:
+            # the evaluator can legitimately close a fresh stub signal before
+            # we execute — fall back to a fresh stub ticker
+            signal_id, ticker = _make_signal(token)
     else:
         signal_id, ticker = _make_signal(token)
     _configure(_admin_token(), ticker)

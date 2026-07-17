@@ -253,6 +253,62 @@ def _apply_metrics(row: SignalValidation, metrics: dict, artifacts: dict) -> Non
     row.artifacts = artifacts
 
 
+async def run_alpha_bench(ctx, benchmark_id: str, tenant_id: str) -> None:
+    """VT-D: drive one Alpha Zoo bench/compare on the sidecar queue, mirroring
+    SSE progress into the row so the UI can poll. Container death mid-bench
+    leaves a clean `failed` state (DoD) — same absorb-don't-propagate
+    semantics as validation."""
+    from harmony_core.alphazoo import VTAlphaClient
+    from harmony_core.models import AlphaBenchmark
+
+    bid, tid = uuid.UUID(benchmark_id), uuid.UUID(tenant_id)
+
+    async def _update(**fields):
+        async with _tenant_session(ctx, tid) as session:
+            row = await session.get(AlphaBenchmark, bid)
+            if row is None:
+                return None
+            for key, value in fields.items():
+                setattr(row, key, value)
+            await session.commit()
+            return True
+
+    async with _tenant_session(ctx, tid) as session:
+        row = await session.get(AlphaBenchmark, bid)
+        if row is None or row.status in ("completed", "failed"):
+            return
+        kind, zoo, alpha_ids = row.kind, row.zoo, row.alpha_ids
+        universe, period = row.universe, row.period
+
+    client = VTAlphaClient()
+    try:
+        job_id = await client.kickoff(
+            kind=kind, zoo=zoo, alpha_ids=alpha_ids,
+            universe=universe, period=period,
+        )
+        await _update(status="running", vt_job_id=job_id)
+        result_payload = None
+        error_message = None
+        async for event, data in client.stream(kind, job_id):
+            if event == "progress" and data.get("n_total"):
+                await _update(progress_done=int(data.get("n_done", 0)),
+                              progress_total=int(data.get("n_total", 0)))
+            elif event == "result":
+                result_payload = data
+            elif event == "error":
+                error_message = str(data.get("message", "bench failed"))
+        if error_message and result_payload is None:
+            await _update(status="failed", error=error_message[:500],
+                          completed_at=utcnow())
+            return
+        await _update(status="completed", results=result_payload,
+                      completed_at=utcnow())
+        log.info("alpha %s %s completed for tenant %s", kind, bid, tid)
+    except Exception as exc:  # noqa: BLE001 — sidecar death = clean failed row
+        log.warning("alpha bench %s failed: %s", bid, exc)
+        await _update(status="failed", error=str(exc)[:500], completed_at=utcnow())
+
+
 async def val_startup(ctx):
     from arq import create_pool
 
@@ -271,7 +327,7 @@ async def val_shutdown(ctx):
 class ValidationWorkerSettings:
     """Dedicated low-priority queue: 1 concurrent backtest, generous timeout."""
 
-    functions = [validate_signal]
+    functions = [validate_signal, run_alpha_bench]
     queue_name = VALIDATION_QUEUE
     on_startup = val_startup
     on_shutdown = val_shutdown
@@ -279,4 +335,4 @@ class ValidationWorkerSettings:
         os.environ.get("REDIS_URL", "redis://localhost:6379")
     )
     max_jobs = int(os.environ.get("VALIDATION_MAX_JOBS", "1"))
-    job_timeout = 900
+    job_timeout = 2700  # a full-zoo bench on sp500 legitimately runs ~20+ min

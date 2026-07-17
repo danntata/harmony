@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import AlphaZoo from "../../components/AlphaZoo";
 import Disclaimer from "../../components/Disclaimer";
 import { authFetch, getToken } from "../../lib/auth";
 
@@ -316,7 +317,8 @@ export default function LabPage() {
           </details>
         </section>
       )}
-      <Disclaimer />
+      <AlphaZoo />
+      <Disclaimer backtest />
     </div>
   );
 }

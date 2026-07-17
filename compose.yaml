@@ -52,6 +52,8 @@ services:
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=}
       TWELVEDATA_API_KEY: ${TWELVEDATA_API_KEY:-}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VIBETRADING_URL: http://vibetrading:8000
+      VT_API_AUTH_KEY: ${VT_API_AUTH_KEY:-dev-vt-internal-key}
     ports:
       - "8000:8000"
     depends_on:

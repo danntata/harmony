@@ -567,6 +567,36 @@ class PaperPosition(Base):
     )
 
 
+class AlphaBenchmark(Base):
+    """VT-D: one Alpha Zoo bench/compare run against a supported universe.
+    The pinned sidecar benches fixed universes (sp500 / csi300 / btc-usdt) —
+    arbitrary watchlist universes are an upstream contribution, not a fudge."""
+
+    __tablename__ = "alpha_benchmarks"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    kind: Mapped[str] = mapped_column(String(10), default="bench")  # bench|compare
+    zoo: Mapped[str | None] = mapped_column(String(30), default=None)
+    alpha_ids: Mapped[list | None] = mapped_column(JSONB, default=None)  # compare
+    universe: Mapped[str] = mapped_column(String(30))
+    period: Mapped[str] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)
+    # queued | running | completed | failed
+    vt_job_id: Mapped[str | None] = mapped_column(String(40), default=None)
+    progress_done: Mapped[int] = mapped_column(Integer, default=0)
+    progress_total: Mapped[int] = mapped_column(Integer, default=0)
+    results: Mapped[list | None] = mapped_column(JSONB, default=None)  # ranked rows
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+
 class NotificationTemplate(Base):
     """Tenant override for notification copy; absent row = platform default."""
 
@@ -688,4 +718,5 @@ RLS_TABLES = (
     "paper_orders",
     "paper_positions",
     "automation_cohorts",
+    "alpha_benchmarks",
 )

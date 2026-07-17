@@ -57,7 +57,11 @@ export default async function RootLayout({
   return (
     <html lang="en">
       <head>
-        {cssVars && <style>{`:root{${cssVars}}`}</style>}
+        {/* NEVER render a falsy expression here: `{"" && ...}` puts an empty
+            text node in <head>, browsers strip head text nodes at parse time,
+            and the hydration mismatch crashes React and drops every
+            stylesheet (removeChild-of-null — debugged 2026-07-16). */}
+        {cssVars ? <style>{`:root{${cssVars}}`}</style> : null}
       </head>
       <body className="min-h-screen antialiased flex flex-col">
         <header

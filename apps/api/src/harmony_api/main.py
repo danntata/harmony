@@ -12,6 +12,7 @@ from harmony_core.db import make_engine, make_session_factory
 from .routers import (
     account,
     admin,
+    alpha,
     analyses,
     auth,
     dashboard,
@@ -83,3 +84,4 @@ app.include_router(markets.router, prefix="/v1")
 app.include_router(lab.router, prefix="/v1")
 app.include_router(account.router, prefix="/v1")
 app.include_router(execution.router, prefix="/v1")
+app.include_router(alpha.router, prefix="/v1")
