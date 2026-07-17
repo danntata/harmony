@@ -597,6 +597,54 @@ class AlphaBenchmark(Base):
     )
 
 
+class JournalUpload(Base):
+    """VT-D Shadow Account: one uploaded broker journal. PII — RLS'd,
+    user-scoped, dies with the account (FK CASCADE). Profile (incl. the four
+    bias diagnostics) and the Harmony adherence comparison are stored on the
+    row; raw trades live in journal_trades for recompute + the credits-gated
+    VT deep-dive."""
+
+    __tablename__ = "journal_uploads"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    filename: Mapped[str] = mapped_column(String(200))
+    consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    row_count: Mapped[int] = mapped_column(Integer, default=0)
+    warnings: Mapped[list] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(String(12), default="analyzed")
+    profile: Mapped[dict] = mapped_column(JSONB, default=dict)
+    adherence: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class JournalTrade(Base):
+    __tablename__ = "journal_trades"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    upload_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("journal_uploads.id", ondelete="CASCADE"), index=True
+    )
+    instrument: Mapped[str] = mapped_column(String(20))
+    direction: Mapped[str] = mapped_column(String(4))
+    units: Mapped[float | None] = mapped_column(Numeric(16, 2), default=None)
+    entry_price: Mapped[float] = mapped_column(Numeric(18, 6))
+    exit_price: Mapped[float | None] = mapped_column(Numeric(18, 6), default=None)
+    entry_time: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    exit_time: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    pnl: Mapped[float | None] = mapped_column(Numeric(14, 2), default=None)
+
+
 class NotificationTemplate(Base):
     """Tenant override for notification copy; absent row = platform default."""
 
@@ -719,4 +767,6 @@ RLS_TABLES = (
     "paper_positions",
     "automation_cohorts",
     "alpha_benchmarks",
+    "journal_uploads",
+    "journal_trades",
 )

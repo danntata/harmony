@@ -64,6 +64,9 @@ export default function AuthNav() {
           <a href="/lab" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Lab
           </a>
+          <a href="/shadow" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+            Shadow
+          </a>
           <a href="/autonomy" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Autonomy
           </a>
