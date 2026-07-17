@@ -119,10 +119,16 @@ def test_h4_signal_carries_timeframe_and_bar_expiry():
     idea = next((i for i in ideas["items"] if i["timeframe"] == "4h"), None)
     assert idea is not None, "H4 signal missing"
     assert idea["asset_class"] == "fx"
-    expected_expiry = bars_expiry(anchor, "4h", "fx")
+    # validate against the idea's OWN anchor: the active list can serve an
+    # older H4 signal for the same pair from an earlier boundary (shared dev
+    # tenant), and a Friday anchor legitimately shifts expiry across the
+    # weekend gap — the invariant is expiry == 6 weekend-aware bars from
+    # the signal's as_of, not from this test run's clock
+    own_anchor = datetime.fromisoformat(idea["as_of_at"])
+    expected_expiry = bars_expiry(own_anchor, "4h", "fx")
     got_expiry = datetime.fromisoformat(idea["expires_at"])
     assert abs((got_expiry - expected_expiry).total_seconds()) < 3600 * 5, (
-        f"expiry {got_expiry} not ~6 H4 bars from anchor {anchor}"
+        f"expiry {got_expiry} not ~6 H4 bars from its anchor {own_anchor}"
     )
 
 

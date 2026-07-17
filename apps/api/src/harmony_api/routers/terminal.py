@@ -69,9 +69,12 @@ def _check_session(token: str | None) -> None:
 
 
 @router.get("/terminal/session")
-async def open_session(request: Request, access_token: str):
+async def open_session(request: Request, access_token: str | None = None):
     """Exchange a Harmony JWT for a terminal-scoped cookie and enter the
     stream. Operator surface → admin roles only."""
+    if not access_token:
+        # optional param so anonymous hits get a proper 401, not a 422
+        raise HTTPException(401, "authentication required")
     try:
         ctx = decode_token(access_token)
     except pyjwt.PyJWTError:

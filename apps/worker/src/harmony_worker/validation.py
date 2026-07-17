@@ -50,10 +50,15 @@ async def shutdown(ctx):
 
 
 def _tenant_session(ctx, tenant_id):
+    """Connection-pinned RLS session (see harmony_worker.main._tenant_session
+    for the pooled-connection GUC hazard this avoids)."""
+
     class _Scoped:
         async def __aenter__(self):
-            self.session = ctx["db"]()
-            await self.session.__aenter__()
+            from sqlalchemy.ext.asyncio import AsyncSession
+
+            self._conn = await ctx["engine"].connect()
+            self.session = AsyncSession(bind=self._conn, expire_on_commit=False)
             await self.session.execute(
                 text("SELECT set_config('app.tenant_id', :tid, false)"),
                 {"tid": str(tenant_id)},
@@ -61,7 +66,18 @@ def _tenant_session(ctx, tenant_id):
             return self.session
 
         async def __aexit__(self, *exc):
-            return await self.session.__aexit__(*exc)
+            try:
+                if exc[0] is None:
+                    try:
+                        await self._conn.execute(
+                            text("SELECT set_config('app.tenant_id', '', false)")
+                        )
+                    except Exception:  # noqa: BLE001 — conn may be dead
+                        pass
+                await self.session.close()
+            finally:
+                await self._conn.close()
+            return False
 
     return _Scoped()
 

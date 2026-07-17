@@ -61,12 +61,21 @@ async def shutdown(ctx):
 
 
 def _tenant_session(ctx, tenant_id: uuid.UUID):
-    """Session context manager pre-configured for RLS (analyses tables are FORCEd)."""
+    """Session context manager pre-configured for RLS (analyses tables are FORCEd).
+
+    The session is bound to ONE explicit connection for its whole life. A
+    plain sessionmaker session releases its connection at every commit and
+    lazily checks out another for the next statement — under pool pressure
+    that new connection has no app.tenant_id GUC and RLS rejects the write
+    (bit us for real: quota rows failing mid-run only under full-suite load).
+    The GUC is scrubbed on exit so no tenant state bleeds back into the pool."""
 
     class _Scoped:
         async def __aenter__(self):
-            self.session = ctx["db"]()
-            await self.session.__aenter__()
+            from sqlalchemy.ext.asyncio import AsyncSession
+
+            self._conn = await ctx["engine"].connect()
+            self.session = AsyncSession(bind=self._conn, expire_on_commit=False)
             await self.session.execute(
                 text("SELECT set_config('app.tenant_id', :tid, false)"),
                 {"tid": str(tenant_id)},
@@ -74,7 +83,18 @@ def _tenant_session(ctx, tenant_id: uuid.UUID):
             return self.session
 
         async def __aexit__(self, *exc):
-            return await self.session.__aexit__(*exc)
+            try:
+                if exc[0] is None:
+                    try:
+                        await self._conn.execute(
+                            text("SELECT set_config('app.tenant_id', '', false)")
+                        )
+                    except Exception:  # noqa: BLE001 — conn may be dead
+                        pass
+                await self.session.close()
+            finally:
+                await self._conn.close()
+            return False
 
     return _Scoped()
 
@@ -450,7 +470,9 @@ async def maybe_auto_execute(ctx, signal_id: str, tenant_id: str) -> None:
         signal = await session.get(Signal, sid)
         if (signal is None or signal.status != "active"
                 or signal.direction not in ("buy", "sell")
-                or signal.stop_loss is None):
+                or signal.stop_loss is None
+                # FIN-B: an operator reject removes automation eligibility
+                or signal.operator_status == "reject"):
             return
         cfg = await session.get(ExecutionConfig, tid)
         if cfg is None or not cfg.enabled or cfg.halted:

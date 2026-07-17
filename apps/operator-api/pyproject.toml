@@ -1,0 +1,22 @@
+[project]
+name = "harmony-operator"
+version = "0.1.0"
+description = "Harmony Operator API — MCP surface for the Fincept command deck (read + judge, never execute)"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp>=1.2",
+    "uvicorn[standard]>=0.30",
+    "redis>=5.0",
+    "arq>=0.26",
+    "harmony-core",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/harmony_operator"]
+
+[tool.uv.sources]
+harmony-core = { path = "../../packages/core" }

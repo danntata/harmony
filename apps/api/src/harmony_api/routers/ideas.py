@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import select
 
-from harmony_core.models import Signal, SignalValidation
+from harmony_core.models import OperatorNote, Signal, SignalValidation
 
 from ..deps import TenantSession
 
@@ -64,6 +64,8 @@ def _serialize(s: Signal) -> dict:
         "close_price": float(s.close_price) if s.close_price is not None else None,
         "expires_at": s.expires_at.isoformat() if s.expires_at else None,
         "created_at": s.created_at.isoformat(),
+        # FIN-B operator judgment (set from the Fincept command deck)
+        "operator_status": s.operator_status,
     }
 
 
@@ -103,6 +105,27 @@ async def list_ideas(
             _serialize(s) | {"validation": _validation_summary(validations.get(s.id))}
             for s in rows
         ]
+    }
+
+
+@router.get("/ideas/{signal_id}/operator-notes")
+async def operator_notes(signal_id: uuid.UUID, session: TenantSession):
+    """FIN-B: the signal's operator audit thread (notes + status changes)."""
+    signal = await session.get(Signal, signal_id)
+    if signal is None:
+        raise HTTPException(404, "signal not found")
+    rows = (
+        await session.execute(
+            select(OperatorNote).where(OperatorNote.signal_id == signal_id)
+            .order_by(OperatorNote.created_at)
+        )
+    ).scalars().all()
+    return {
+        "operator_status": signal.operator_status,
+        "items": [{
+            "author": n.author, "kind": n.kind, "body": n.body,
+            "created_at": n.created_at.isoformat(),
+        } for n in rows],
     }
 
 

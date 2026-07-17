@@ -31,6 +31,7 @@ type Idea = {
   close_price: number | null;
   expires_at: string | null;
   created_at: string;
+  operator_status: string | null;
   validation: {
     status: "pending" | "validated" | "failed" | "unavailable";
     conviction_score: number | null;
@@ -276,6 +277,19 @@ function IdeaCard({ idea, execEnabled }: { idea: Idea; execEnabled: boolean }) {
               }`}
         </span>
         <QuantChip idea={idea} />
+        {idea.operator_status && (
+          <span
+            className="rounded-full px-2 py-0.5 text-[9px] font-bold tracking-wider"
+            title="Operator judgment set from the Fincept command deck"
+            style={idea.operator_status === "approve"
+              ? { color: "var(--gain)", background: "color-mix(in srgb, var(--gain) 13%, transparent)" }
+              : idea.operator_status === "reject"
+                ? { color: "var(--loss)", background: "color-mix(in srgb, var(--loss) 13%, transparent)" }
+                : { color: "var(--gold)", background: "color-mix(in srgb, var(--gold) 13%, transparent)" }}
+          >
+            OPERATOR: {idea.operator_status.toUpperCase().replace("_", " ")}
+          </span>
+        )}
       </div>
 
       {idea.status === "active" && <Rails idea={idea} />}

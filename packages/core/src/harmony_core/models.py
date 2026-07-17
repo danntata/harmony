@@ -308,6 +308,30 @@ class Signal(Base):
     # realized minus benchmark over the same window (shorts benchmark −SPY)
     alpha_vs_spy: Mapped[float | None] = mapped_column(Numeric(8, 4), default=None)
     outcome: Mapped[str | None] = mapped_column(String(10), default=None)  # win|loss|neutral
+    # FIN-B operator judgment (separate axis from lifecycle status):
+    # approve | reject | needs_review | escalate | archive; reject excludes
+    # the signal from automation eligibility (re-checked at placement).
+    operator_status: Mapped[str | None] = mapped_column(String(15), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class OperatorNote(Base):
+    """FIN-B: versioned operator annotations on a signal — institutional
+    memory ("operator overrode; here's why; here's what happened"). Insert-
+    only; surfaced on the signal card, audit thread, and analytics."""
+
+    __tablename__ = "operator_notes"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    signal_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("signals.id", ondelete="CASCADE"), index=True
+    )
+    author: Mapped[str] = mapped_column(String(80))  # operator identity/token name
+    kind: Mapped[str] = mapped_column(String(15), default="note")  # note|status_change
+    body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -769,4 +793,5 @@ RLS_TABLES = (
     "alpha_benchmarks",
     "journal_uploads",
     "journal_trades",
+    "operator_notes",
 )
