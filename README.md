@@ -1,6 +1,6 @@
 # Harmony Capital
 
-**A white-label, multi-tenant AI hedge-fund platform.** Harmony wraps a
+**AI hedge-fund platform.** Harmony wraps a
 multi-agent research engine ([TradingAgents](https://github.com/TauricResearch/TradingAgents))
 in a full product: it analyzes any instrument with a debating team of AI
 analysts, turns high-conviction verdicts into concrete trade ideas with entry
@@ -62,8 +62,6 @@ operator**:
   from a professional command deck. The operator can *trigger, judge, and
   annotate*; the operator can **never place a real order**.
 
-Everything is **white-label**: branding, colors, and copy are tenant data
-served at runtime, so the same deployment can present as any firm.
 
 ---
 
