@@ -354,6 +354,119 @@ Only one thing are deferred, and both for reasons other than scope:
 
 ---
 
+# TASKS.md — Addendum: Strategy Ingestion Hub (strategy-first inversion)
+
+**Added 2026-07-18.** The platform today is *market-first* ("analyze EURUSD").
+This phase adds the missing half: a *strategy-first* front-end funnel — accept
+a human's edge as input (a document, a Pine script, a screenshot, a pasted
+idea), extract it into structured knowledge, then **scan the market universe
+for instruments that currently fit that edge** and rank them, escalating only
+the top matches into the existing analysis→validation→conviction→execution
+pipeline. **We invert the entry point; we do not rebuild the engine room.**
+
+**The load-bearing architecture — a two-tier funnel (do not violate):**
+- **Tier 1, the Scanner:** cheap, deterministic, keyless. For each market in
+  the universe: fetch candles, derive structural levels, score how well the
+  market *right now* fits the strategy's rules. Pure math, no LLM. Ranks the
+  whole universe in seconds. Reuses `derive_levels`/`get_candles`/
+  `evaluate_signals`.
+- **Tier 2, the Debate:** expensive, LLM. **Only the top 5** matched markets
+  (tenant-configurable) escalate into the existing `run_analysis` →
+  VT-validation → conviction pipeline, unchanged. Running TradingAgents across
+  a whole universe is infeasible by design; the scanner is what makes
+  "scan 126 markets" affordable.
+
+**Stub-first, like everything:** extraction and the debates are LLM-gated
+(same credits blocker as the real engine). A deterministic `StubExtractor` +
+stub debates make the whole workflow run and test keyless; real quality lights
+up when credits do. **Pine Script is parsed for concepts, never executed**
+(it cannot run outside TradingView).
+
+## Phase SIH-A — Ingestion + Extraction core (the one door → structured strategy)
+
+- [x] **Ingestion adapters (v1: text + Pine + paste + OCR):** one converging path
+  from PDF / TXT / MD / DOCX (pure-python extractors), a **Pine Script concept
+  parser** (tokenizes recognized concepts — PDH/PDL, weekly/monthly/daily open,
+  session ranges, MAs, RSI, order blocks, FVG, liquidity, RR), **OCR** for
+  strategy screenshots (Tesseract; extracts *text* off the image — chart-pattern
+  CV is explicitly out of scope for v1 and documented as such), and manual paste.
+  Reuses Phase-12's hardened upload path (size caps, consent, tenant isolation).
+  **DoD:** each adapter converges an input to normalized text (+ concept tokens
+  for Pine); a screenshot of a strategy writeup yields its text; oversized/
+  unreadable inputs fail with a clear message, never a crash. *(DoD met 2026-07-18: pypdf/python-docx/decoder + Tesseract OCR (proven end-to-end: a generated strategy screenshot -> API -> extracted spec) + a Pine concept parser with content-sniffing (pasted Pine detected without a .pine name) + idiom boosters (daily/weekly high/low/open refs -> level concepts). OCR-damage-tolerant whitespace-collapsed matching so a glued previous-day-high still matches. 12 golden units.)*
+- [x] **`StrategySpec` — the structured knowledge object:** RLS'd, versioned
+  (edits create a new version, like `Strategy`). Fields: title, source_kind,
+  summary, `key_levels[]` (PDH/PDL/weekly-open/session-range/…), `entry_logic`
+  (level_interaction|breakout|rejection|retest), `confirmation`, `direction_bias`
+  logic, `applicable_classes[]`, `applicable_sessions[]`, `rr_target`,
+  `raw_concepts[]`, `extraction_confidence`, `needs_review`. Migration + RLS +
+  grants. **DoD:** a spec round-trips through the API scoped to its tenant. *(DoD met: migration 0020, RLS'd + owner-scoped personal library (like journals; cross-tenant AND cross-user invisible, test-asserted); versioned, edits bump version + clear needs_review.)*
+- [x] **Extractor (`StubExtractor` + `RealExtractor` behind `get_extractor`):**
+  mirrors `get_runner`. Stub is a deterministic concept/keyword recognizer
+  (levels, sessions, RR, asset mentions, entry/confirmation language) producing a
+  populated spec keyless; Real is LLM structured-extraction (credits-gated),
+  enqueued to the worker. Same output schema. **DoD:** uploading the ICT
+  key-levels Pine yields a populated spec (`key_levels ⊇ {previous_day_high,
+  previous_day_low, weekly_open}`, `applicable_classes ⊇ {fx, metal, index}`,
+  `entry_logic = level_interaction`) via the stub — golden-tested, no keys. *(DoD met exactly, golden-tested. RealExtractor never fabricates -- falls back to the structural stub + flags needs_review when no LLM key (credits-gated, same as the engine). A rejection AT a level is level_interaction, rejection being the confirmation -- a semantic fix the DoD forced.)*
+- [x] **Ingestion UI (new "Strategy Hub" surface):** upload/paste → parse
+  preview (detected concepts + text excerpt + source kind) → extract → editable
+  `StrategySpec` card (the user can correct the machine before it's used).
+  Frost-glass, tenant-themed. **DoD:** a user goes from a Pine paste to a saved,
+  reviewed spec without leaving Harmony. *(DoD met, verified in-browser: paste/upload -> editable draft-spec card (title editable, concept chips, confidence, REVIEW ME/LOOKS GOOD) -> save -> Your strategies list. Nav entry live. Each saved spec shows scan-coming-next for SIH-B.)*
+
+## Phase SIH-B — The Scanner (strategy-first market scan)
+
+- [ ] **Deterministic match engine:** given a `StrategySpec` and a universe, for
+  each market fetch candles + derive levels + score current fit 0–100 with
+  human-readable reasons (e.g. "price within 0.2% of previous-day-high",
+  "London session active", "weekly bias bullish"). Pure math, keyless via stub
+  candles. **DoD:** scanning a key-levels strategy ranks the markets currently
+  sitting at their levels highest, each with its reason list.
+- [ ] **Scan job + universe config:** own arq queue (fan-out), SSE progress
+  reusing the hub; tenant-configurable scan universe (sane default: ~24 liquid
+  instruments across fx/metal/index/crypto/equity; stub covers all keyless).
+  `scan_runs` table (spec_id, universe, status, progress, ranked results).
+  **DoD:** a full-universe scan completes with ranked matches; killing the
+  scanner mid-run leaves a clean `failed` state; nothing else notices.
+- [ ] **Applicability guard + cost preview:** refuse scans that make no sense
+  (e.g. an equity-only mean-reversion spec against an FX-only universe) with an
+  explanation, not a bad number; pre-run estimate of scan time + the debate cost
+  the top-K will incur (surfaced like the watchlist cadence card). **DoD:** an
+  inapplicable scan returns a clear explanation; the estimate names the K debates
+  that will follow.
+
+## Phase SIH-C — Funnel into the pipeline + Mission Control
+
+- [ ] **Escalation funnel:** the top **5** (tenant-configurable, quota'd) matched
+  markets auto-enqueue the existing `run_analysis`, threaded under the scan;
+  each result rolls up (PM rating + VT conviction) into the scan view. Reuses the
+  analysis pipeline and quota/concurrency guards unchanged. **DoD:** a scan's
+  top-5 get real debates and their verdicts appear on the scan; the expensive
+  tier fires on exactly those 5, never the whole universe.
+- [ ] **Mission Control UI:** the strategy-first workflow view — a single live
+  stream "Understanding strategy → Extracting rules → Scanning N markets → Top
+  matches (ranked, with per-market fit) → Running debate → Risk approved →
+  Recommendation ready" — each stage streaming via the SSE hub. Clicking a match
+  drills into the existing research / validation / idea surfaces. **DoD:** upload
+  → extract → scan → top-5 debated → recommendations reads as one coherent
+  workflow, resumable on reload.
+- [ ] **Recommendation → existing action rails:** a scan recommendation reuses
+  the existing idea card, conviction dial, and (when enabled) the two-tap demo
+  execution — no new execution path. **DoD:** a top match with a convicted verdict
+  is executable on demo through the same audited two-tap flow; live stays out by
+  design.
+
+## Phase SIH-D — Richer ingestion (later; each gated on its dependency)
+
+- [ ] Voice notes (Whisper transcription → the same extraction pipeline).
+- [ ] TradingView published-idea link ingestion.
+- [ ] Telegram / Discord signal ingestion — **verify, never blindly execute**
+  (a signal becomes a `StrategySpec`/idea that runs the same validation gauntlet).
+- [ ] Chart-pattern CV (beyond OCR text) — a research spike; explicitly deferred.
+
+---
+
 ## Phase 13 — Production deployment
 
 - [ ] Production compose profile: resource limits, healthchecks, restart policies, log rotation; Caddy/Traefik reverse proxy with per-tenant custom domains + auto-TLS.

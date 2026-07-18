@@ -46,6 +46,9 @@ export default function AuthNav() {
           <a href="/" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Analyze
           </a>
+          <a href="/strategy-hub" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+            Strategy Hub
+          </a>
           <a href="/ideas" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Ideas
           </a>

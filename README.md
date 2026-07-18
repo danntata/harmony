@@ -241,8 +241,8 @@ formula change only affects new rows. Rendered as a **[Conviction Dial](#convict
 
 Navigation (top bar). Admin-only entries are marked 🔒.
 
-`Analyze` · `Ideas` · `Watchlist` · `Portfolio` · `Markets` · `Performance` ·
-`Lab` · `Shadow` · `Autonomy` · `Terminal 🔒` · `Admin 🔒`
+`Analyze` · `Strategy Hub` · `Ideas` · `Watchlist` · `Portfolio` · `Markets` ·
+`Performance` · `Lab` · `Shadow` · `Autonomy` · `Terminal 🔒` · `Admin 🔒`
 
 ### Analyze / Executive Dashboard — `/`
 
@@ -291,6 +291,27 @@ The **finished report** for a ticker — the durable artifact of an analysis.
   **Session Clock** for FX/metals showing whether the market is open.
 - **Timeframe selector** to view H4/M15/etc. reports for the same instrument.
 - **Export PDF**: a tenant-branded investment memo.
+
+### Strategy Hub — `/strategy-hub`
+
+The **strategy-first entry point** — the inverse of "analyze this ticker."
+Instead of *"what symbol do I trade?"* it asks *"what's my edge, and where does
+it fit?"* Bring a strategy through **one door**: paste it, upload a PDF / DOCX /
+MD / TXT, drop a **Pine script**, or upload a **screenshot** (OCR reads the
+text off it). Harmony extracts it into a structured, **editable `StrategySpec`**
+— key levels used, entry logic, confirmation, direction bias, applicable
+markets & sessions, RR target — which you review and correct before saving to
+your personal strategy library.
+
+This is **Phase SIH** (Strategy Ingestion Hub). SIH-A (ingestion + extraction,
+shipped) turns human insight into structured knowledge. SIH-B (the Scanner,
+next) will sweep the market universe for instruments that *currently fit* a
+saved strategy and rank them; SIH-C (Mission Control) escalates only the top
+matches into the existing analysis → validation → conviction pipeline. The
+two-tier funnel — cheap deterministic scan of the whole universe, expensive
+multi-agent debate on only the top few — is what makes "scan every market"
+affordable. Extraction and the debates are LLM-gated (stub-first, like the
+engine); Pine is parsed for concepts, never executed.
 
 ### Ideas / Trade Ideas — `/ideas`
 

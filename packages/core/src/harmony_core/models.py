@@ -358,6 +358,44 @@ class Strategy(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class StrategySpec(Base):
+    """SIH-A: structured knowledge extracted from an ingested strategy (a
+    document, Pine script, screenshot, or pasted idea). Versioned like
+    Strategy — edits create a new version. The scanner (SIH-B) consumes this."""
+
+    __tablename__ = "strategy_specs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(120))
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    source_kind: Mapped[str] = mapped_column(String(12))  # pdf|pine|image|paste|…
+    source_filename: Mapped[str | None] = mapped_column(String(200), default=None)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    key_levels: Mapped[list] = mapped_column(JSONB, default=list)
+    entry_logic: Mapped[str] = mapped_column(String(30), default="discretionary")
+    confirmation: Mapped[str | None] = mapped_column(String(30), default=None)
+    direction_bias: Mapped[str | None] = mapped_column(String(30), default=None)
+    applicable_classes: Mapped[list] = mapped_column(JSONB, default=list)
+    applicable_sessions: Mapped[list] = mapped_column(JSONB, default=list)
+    rr_target: Mapped[float | None] = mapped_column(Numeric(6, 2), default=None)
+    raw_concepts: Mapped[dict] = mapped_column(JSONB, default=dict)
+    extraction_mode: Mapped[str] = mapped_column(String(10), default="stub")
+    extraction_confidence: Mapped[float | None] = mapped_column(
+        Numeric(4, 2), default=None
+    )
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class Backtest(Base):
     __tablename__ = "backtests"
 
@@ -794,4 +832,5 @@ RLS_TABLES = (
     "journal_uploads",
     "journal_trades",
     "operator_notes",
+    "strategy_specs",
 )

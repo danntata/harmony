@@ -1,6 +1,12 @@
 FROM python:3.13-slim
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 
+# Tesseract binary for the Strategy Ingestion Hub's OCR adapter (SIH-A).
+# pytesseract shells out to this; extracts strategy TEXT off a screenshot.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        tesseract-ocr && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /srv
 COPY packages/core/ packages/core/
 COPY packages/engine/ packages/engine/
