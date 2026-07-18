@@ -109,3 +109,34 @@ flowchart TB
 | Cloud | Vercel | Fly.io / Railway (API + worker apps) | Neon / Supabase | Upstash |
 
 Both come from the same images; see [doc 07](07-docker.md). CI/CD via GitHub Actions: lint → test → build images → deploy with health-check gated rollout (zero downtime: API replicas drain SSE connections on SIGTERM; clients auto-reconnect and replay).
+
+## 1.4 Post-addendum surfaces (FX-A → FIN-B, shipped 2026-07)
+
+Everything below is tenant-branded through the same runtime-theme mechanism
+(CSS vars from `/v1/public/theme`) — no per-tenant builds, ever.
+
+- **Multi-asset engine (FX-A/FX-B):** instrument classification (fx / metal /
+  crypto / equity / index / OCC option, `+` CFD marker), per-class analyst
+  graphs and benchmarks, 5dp/3dp FX precision end-to-end, timeframes
+  (15m/1h/4h/1d) with candle-close anchoring, a 24/5 FX calendar, and the
+  candle-close scheduler with per-tenant cadence cost confirmation.
+- **Validation sidecar (VT-A):** `vibetrading` container (pinned, internal
+  network only) gives every executable signal a second opinion — backtest,
+  Monte Carlo, walk-forward — persisted in `signal_validations` with a
+  versioned composite conviction; product surface at `/validation/{id}`;
+  geometry-keyed cache; per-tenant daily quotas; failure semantics
+  guarantee the sidecar can die without touching a signal.
+- **Demo execution (VT-B/VT-C):** paper-only broker adapters (structural
+  practice-host pinning, live configs rejected at the adapter — test-gated),
+  fail-closed mandates, two-tap execute flow, kill switch, Demo Portfolio,
+  track-record-gated scheduled paper execution, unified notification
+  lifecycle with quiet-hour-exempt fills. **No live-money path exists.**
+- **Alpha Zoo + Shadow Account (VT-D):** 460-factor library benched against
+  fixed universes with an FX applicability guard; journal upload (consent,
+  owner-private, GDPR-cascading) → four behavioral diagnostics + the
+  Harmony adherence comparison; tenant-branded PDF exports.
+- **Operator deck (FIN-A/FIN-B):** FinceptTerminal (pinned AppImage)
+  streamed over KasmVNC through an admin-only authenticated proxy at the
+  Terminal tab; `apps/operator-api` exposes MCP read/judgment tools
+  (trigger, explain, provenance, status, notes) — the tool surface contains
+  no order-placing capability, asserted by a release-gate test.

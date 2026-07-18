@@ -187,6 +187,7 @@ async def validate_signal(ctx, signal_id: str, tenant_id: str) -> None:
             ).scalar_one()
             row.status = "unavailable"
             row.error = str(exc)[:500]
+            row.completed_at = utcnow()  # terminal for THIS attempt (stats)
             await session.commit()
         if attempts < MAX_ATTEMPTS:
             await ctx["arq_pool"].enqueue_job(

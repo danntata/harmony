@@ -118,6 +118,14 @@ def test_position_sizing_risks_the_right_amount():
     assert position_size_units("EURUSD", 1.0850, 100000, 1.0, 0) == 0
 
 
+def test_position_sizing_crypto_is_fractional():
+    # BTC at 63k with a 3.8k stop: $500 risk → 0.13 BTC, not int-truncated 0
+    units = position_size_units("BTCUSD", 63012.0, 100000, 0.5, 3780.0)
+    assert 0.12 <= units <= 0.14
+    # dust guard: below 0.01 units the order is refused, not silently tiny
+    assert position_size_units("BTCUSD", 63012.0, 100, 0.1, 5000.0) == 0
+
+
 def test_track_record_gate_fail_closed():
     from harmony_core.execution import gate_check
 

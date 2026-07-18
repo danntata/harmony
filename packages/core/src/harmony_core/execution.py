@@ -263,15 +263,22 @@ def check_mandate(
 def position_size_units(
     ticker: str, price: float, account_balance: float, risk_pct: float,
     stop_distance: float,
-) -> int:
+) -> float:
     """Units such that a stop-out loses ≈risk_pct of balance (USD-quote
-    approximation, fine for a demo account)."""
+    approximation, fine for a demo account).
+
+    Crypto sizes fractionally (0.13 BTC is a position; integer truncation
+    zeroed every BTC order — caught by the release-gate matrix); everything
+    else stays whole-unit like the brokers expect."""
     if stop_distance <= 0 or price <= 0:
         return 0
     risk_usd = account_balance * (risk_pct / 100.0)
     units = risk_usd / stop_distance
     if classify(ticker) in ("equity", "index"):
         units = min(units, account_balance / price)  # no margin for equities
+    if classify(ticker) == "crypto":
+        fractional = round(units, 2)
+        return fractional if fractional >= 0.01 else 0
     return max(0, int(units))
 
 

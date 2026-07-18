@@ -34,3 +34,21 @@ skeleton-check:
 
 seed:
 	docker compose exec api python -m harmony_api.seed
+
+# Pre-deployment release gate (TASKS: run before Phase 13).
+# Order: unit → rebuild worker (completed_at fix ships) → every integration
+# suite (incl. sidecar chaos + terminal auth + operator guardrail) → the gate
+# matrix/chaos/security file. Alpha suite included: it runs a real ~4 min
+# sp500 bench.
+release-gate:
+	.venv/bin/python -m pytest packages/core/tests packages/engine/tests -q
+	docker compose build worker worker-validation api web operator-api fincept
+	docker compose up -d
+	@echo "waiting for the stack to be genuinely ready (not a blind sleep)..."
+	@until curl -sf http://localhost:8000/healthz > /dev/null; do sleep 2; done
+	@until docker compose exec -T worker python -c "import urllib.request;urllib.request.urlopen('http://vibetrading:8000/health')" > /dev/null 2>&1; do sleep 3; done
+	@until curl -sf http://localhost:3000 > /dev/null; do sleep 2; done
+	@sleep 5
+	HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q
+	$(MAKE) skeleton-check
+	@echo "RELEASE GATE: PASS"
