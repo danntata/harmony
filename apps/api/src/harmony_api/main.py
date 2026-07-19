@@ -25,6 +25,7 @@ from .routers import (
     portfolios,
     public,
     research,
+    scans,
     shadow,
     strategy_hub,
     terminal,
@@ -90,5 +91,6 @@ app.include_router(execution.router, prefix="/v1")
 app.include_router(alpha.router, prefix="/v1")
 app.include_router(shadow.router, prefix="/v1")
 app.include_router(strategy_hub.router, prefix="/v1")
+app.include_router(scans.router, prefix="/v1")
 app.include_router(terminal.router, prefix="/v1")
 app.include_router(terminal.root_router)  # /websockify — see terminal.py

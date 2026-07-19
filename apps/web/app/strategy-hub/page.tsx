@@ -56,6 +56,13 @@ export default function StrategyHubPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [scan, setScan] = useState<{
+    id: string; spec_title: string; status: string;
+    progress_done: number; progress_total: number;
+    results: { ticker: string; asset_class: string; score: number; reasons: string[]; at_levels: string[] }[] | null;
+    error: string | null;
+  } | null>(null);
+  const [scanning, setScanning] = useState<string | null>(null);
 
   const load = useCallback(() => {
     authFetch("/v1/strategy-hub/specs").then((r) => r.json())
@@ -121,6 +128,25 @@ export default function StrategyHubPage() {
   async function remove(id: string) {
     await authFetch(`/v1/strategy-hub/specs/${id}`, { method: "DELETE" });
     load();
+  }
+
+  async function runScan(specId: string) {
+    setScanning(specId); setScan(null); setError(null);
+    const res = await authFetch("/v1/scans", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ spec_id: specId }),
+    });
+    const b = await res.json();
+    if (!res.ok) { setScanning(null); setError(typeof b.detail === "string" ? b.detail : "scan failed"); return; }
+    // poll the scan row until terminal, rendering the live leaderboard
+    const id = b.id;
+    for (let i = 0; i < 60; i++) {
+      const r = await authFetch(`/v1/scans/${id}`).then((x) => x.json());
+      setScan(r);
+      if (r.status === "completed" || r.status === "failed") break;
+      await new Promise((res2) => setTimeout(res2, 1500));
+    }
+    setScanning(null);
   }
 
   return (
@@ -220,13 +246,63 @@ export default function StrategyHubPage() {
                   REVIEW
                 </span>
               )}
-              <span className="ml-auto text-[11px]" style={{ color: "var(--ink-3)" }}>
-                scan → <span title="Market scan lands in SIH-B">coming next</span>
-              </span>
+              <button type="button" onClick={() => runScan(s.id!)} disabled={!!scanning}
+                className="ml-auto rounded-lg px-3 py-1 text-xs font-semibold disabled:opacity-50"
+                style={{ background: "color-mix(in srgb, var(--steel) 22%, transparent)", color: "var(--ink-1)" }}>
+                {scanning === s.id ? "Scanning…" : "Scan market"}
+              </button>
               <button type="button" onClick={() => remove(s.id!)} aria-label={`Delete ${s.title}`}
                       style={{ color: "var(--loss)" }}>✕</button>
             </div>
           ))}
+        </section>
+      )}
+
+      {/* scan leaderboard */}
+      {scan && (
+        <section className="glass flex flex-col gap-2 p-5">
+          <div className="flex items-center gap-3">
+            <h2 className="text-sm font-semibold">Market scan · {scan.spec_title}</h2>
+            <span className="font-mono text-xs" style={{ color: "var(--ink-3)" }}>
+              {scan.status === "running"
+                ? `scanning ${scan.progress_done}/${scan.progress_total}…`
+                : scan.status === "failed" ? `failed: ${scan.error}`
+                : `${scan.results?.length ?? 0} markets ranked`}
+            </span>
+          </div>
+          {scan.results && scan.results.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              {scan.results.slice(0, 12).map((m, i) => (
+                <div key={m.ticker} className="flex items-center gap-3 rounded-xl p-2.5"
+                     style={{ background: i < 5 ? "color-mix(in srgb, var(--gold) 8%, transparent)" : "color-mix(in srgb, var(--steel) 6%, transparent)" }}>
+                  <span className="w-6 text-center font-mono text-xs" style={{ color: "var(--ink-3)" }}>{i + 1}</span>
+                  <a href={`/research/${m.ticker}`} className="font-mono text-sm font-bold hover:underline w-20">{m.ticker}</a>
+                  {/* fit meter */}
+                  <div className="h-2 flex-1 overflow-hidden rounded-full" style={{ background: "var(--border)" }}>
+                    <div className="h-full rounded-full"
+                         style={{ width: `${Math.min(100, m.score)}%`,
+                                  background: m.score >= 65 ? "var(--gain)" : m.score >= 40 ? "var(--gold)" : "var(--loss)" }} />
+                  </div>
+                  <span className="w-10 text-right font-mono text-sm">{Math.round(m.score)}</span>
+                  <span className="hidden w-64 truncate text-[10px] md:block" style={{ color: "var(--ink-3)" }}
+                        title={m.reasons.join(" · ")}>
+                    {m.reasons[0] ?? "—"}
+                  </span>
+                  {i < 5 && (
+                    <span className="rounded-full px-2 py-0.5 text-[9px] font-bold tracking-wider"
+                          style={{ color: "var(--gold)", background: "color-mix(in srgb, var(--gold) 16%, transparent)" }}>
+                      TOP 5
+                    </span>
+                  )}
+                </div>
+              ))}
+              <p className="mt-1 text-[10px]" style={{ color: "var(--ink-3)" }}>
+                The top 5 will escalate to the full multi-agent debate + validation
+                (Mission Control, next). Fit is a structural match to the strategy —
+                not a prediction.
+              </p>
+            </div>
+          )}
         </section>
       )}
       <Disclaimer />

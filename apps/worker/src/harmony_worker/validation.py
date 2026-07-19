@@ -326,6 +326,74 @@ async def run_alpha_bench(ctx, benchmark_id: str, tenant_id: str) -> None:
         await _update(status="failed", error=str(exc)[:500], completed_at=utcnow())
 
 
+async def run_scan(ctx, scan_id: str, tenant_id: str) -> None:
+    """SIH-B: strategy-first market scan (Tier 1). Fetch candles per universe
+    symbol, score fit to the spec, rank. Cheap + deterministic (keyless via
+    stub). Progress lands on the row; container death leaves a clean failed
+    state (same absorb-don't-propagate semantics as validation/bench)."""
+    from harmony_core.marketdata import get_candles
+    from harmony_core.models import ScanRun, StrategySpec
+    from harmony_core.scanner import match_score
+
+    sid, tid = uuid.UUID(scan_id), uuid.UUID(tenant_id)
+
+    async with _tenant_session(ctx, tid) as session:
+        row = await session.get(ScanRun, sid)
+        if row is None or row.status in ("completed", "failed"):
+            return
+        spec_row = await session.get(StrategySpec, row.spec_id) if row.spec_id else None
+        universe = list(row.universe or [])
+        spec = {
+            "key_levels": spec_row.key_levels if spec_row else [],
+            "applicable_classes": spec_row.applicable_classes if spec_row else [],
+            "applicable_sessions": spec_row.applicable_sessions if spec_row else [],
+            "direction_bias": spec_row.direction_bias if spec_row else None,
+        }
+        row.status = "running"
+        row.progress_total = len(universe)
+        await session.commit()
+
+    try:
+        results = []
+        for i, ticker in enumerate(universe):
+            payload = await get_candles(ctx["redis"], ticker, "1d")
+            candles = payload.get("candles") or []
+            m = match_score(spec, ticker, candles)
+            if m["applicable"]:
+                results.append({"ticker": ticker, **m})
+            # checkpoint progress + partial ranking every few symbols so the UI
+            # can render a live leaderboard
+            if (i + 1) % 4 == 0 or i + 1 == len(universe):
+                results.sort(key=lambda r: (r["score"], r["ticker"]), reverse=True)
+                async with _tenant_session(ctx, tid) as session:
+                    r = await session.get(ScanRun, sid)
+                    if r is None:
+                        return
+                    r.progress_done = i + 1
+                    r.results = results
+                    await session.commit()
+
+        results.sort(key=lambda r: (r["score"], r["ticker"]), reverse=True)
+        async with _tenant_session(ctx, tid) as session:
+            r = await session.get(ScanRun, sid)
+            if r is not None:
+                r.status = "completed"
+                r.progress_done = len(universe)
+                r.results = results
+                r.completed_at = utcnow()
+                await session.commit()
+        log.info("scan %s ranked %d markets for tenant %s", sid, len(results), tid)
+    except Exception as exc:  # noqa: BLE001 — a scan failure never harms anything else
+        log.warning("scan %s failed: %s", sid, exc)
+        async with _tenant_session(ctx, tid) as session:
+            r = await session.get(ScanRun, sid)
+            if r is not None:
+                r.status = "failed"
+                r.error = str(exc)[:500]
+                r.completed_at = utcnow()
+                await session.commit()
+
+
 async def val_startup(ctx):
     from arq import create_pool
 
@@ -344,7 +412,7 @@ async def val_shutdown(ctx):
 class ValidationWorkerSettings:
     """Dedicated low-priority queue: 1 concurrent backtest, generous timeout."""
 
-    functions = [validate_signal, run_alpha_bench]
+    functions = [validate_signal, run_alpha_bench, run_scan]
     queue_name = VALIDATION_QUEUE
     on_startup = val_startup
     on_shutdown = val_shutdown

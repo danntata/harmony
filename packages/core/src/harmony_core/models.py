@@ -396,6 +396,35 @@ class StrategySpec(Base):
     )
 
 
+class ScanRun(Base):
+    """SIH-B: one strategy-first market scan. Ranks a universe by current fit
+    to a StrategySpec (Tier 1 of the funnel). The top matches escalate to the
+    analysis pipeline in SIH-C."""
+
+    __tablename__ = "scan_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    spec_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("strategy_specs.id", ondelete="SET NULL"), default=None
+    )
+    spec_title: Mapped[str] = mapped_column(String(120), default="")
+    universe: Mapped[list] = mapped_column(JSONB, default=list)
+    status: Mapped[str] = mapped_column(String(12), default="queued", index=True)
+    progress_done: Mapped[int] = mapped_column(Integer, default=0)
+    progress_total: Mapped[int] = mapped_column(Integer, default=0)
+    results: Mapped[list | None] = mapped_column(JSONB, default=None)  # ranked
+    top_k: Mapped[int] = mapped_column(Integer, default=5)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+
 class Backtest(Base):
     __tablename__ = "backtests"
 
@@ -833,4 +862,5 @@ RLS_TABLES = (
     "journal_trades",
     "operator_notes",
     "strategy_specs",
+    "scan_runs",
 )
