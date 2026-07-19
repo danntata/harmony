@@ -11,6 +11,10 @@ dependencies = [
 # Real engine. Pin to a tag once we've run the contract tests against it (docs/08 §8.6).
 real = [
     "tradingagents @ git+https://github.com/TauricResearch/TradingAgents.git",
+    # tradingagents floats pandas; pandas 3.0 (2026) is a breaking major that
+    # pulls a numpy the py3.13 wheel resolution chokes on. Cap at 2.x until
+    # tradingagents itself is tag-pinned (the real fix). Stopgap, 2026-07-18.
+    "pandas>=2.0,<3",
 ]
 
 [build-system]

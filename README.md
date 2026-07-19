@@ -303,15 +303,26 @@ text off it). Harmony extracts it into a structured, **editable `StrategySpec`**
 markets & sessions, RR target — which you review and correct before saving to
 your personal strategy library.
 
-This is **Phase SIH** (Strategy Ingestion Hub). SIH-A (ingestion + extraction,
-shipped) turns human insight into structured knowledge. SIH-B (the Scanner,
-next) will sweep the market universe for instruments that *currently fit* a
-saved strategy and rank them; SIH-C (Mission Control) escalates only the top
-matches into the existing analysis → validation → conviction pipeline. The
-two-tier funnel — cheap deterministic scan of the whole universe, expensive
-multi-agent debate on only the top few — is what makes "scan every market"
-affordable. Extraction and the debates are LLM-gated (stub-first, like the
-engine); Pine is parsed for concepts, never executed.
+This is **Phase SIH** (Strategy Ingestion Hub) — a **two-tier funnel** that
+inverts the entry point:
+
+1. **SIH-A — ingestion + extraction** turns human insight into a structured
+   `StrategySpec` (this page).
+2. **SIH-B — the Scanner** sweeps the market universe and ranks every
+   instrument by how well it *currently fits* the strategy (structural levels,
+   session, bias), each with a human-readable reason. Cheap, deterministic,
+   keyless — this is what makes "scan every market" affordable. Launched from
+   the "Scan market" button on a saved strategy.
+3. **SIH-C — Mission Control** (`/mission-control/[scanId]`) escalates only the
+   **top matches** into the existing analysis → validation → conviction
+   pipeline, and shows the whole workflow as one live stream: *Understanding →
+   Scanning N markets → Top matches → Running debate → Recommendation.* The
+   expensive multi-agent debate fires on exactly the top few, never the whole
+   universe; recommendations drill straight into the existing research,
+   validation, and idea surfaces (with two-tap demo execution).
+
+Extraction and the debates are LLM-gated (stub-first, like the engine); Pine is
+parsed for concepts, never executed.
 
 ### Ideas / Trade Ideas — `/ideas`
 

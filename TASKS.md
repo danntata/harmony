@@ -437,24 +437,21 @@ up when credits do. **Pine Script is parsed for concepts, never executed**
 
 ## Phase SIH-C — Funnel into the pipeline + Mission Control
 
-- [ ] **Escalation funnel:** the top **5** (tenant-configurable, quota'd) matched
+- [x] **Escalation funnel:** the top **5** (tenant-configurable, quota'd) matched
   markets auto-enqueue the existing `run_analysis`, threaded under the scan;
   each result rolls up (PM rating + VT conviction) into the scan view. Reuses the
   analysis pipeline and quota/concurrency guards unchanged. **DoD:** a scan's
-  top-5 get real debates and their verdicts appear on the scan; the expensive
-  tier fires on exactly those 5, never the whole universe.
-- [ ] **Mission Control UI:** the strategy-first workflow view — a single live
+  top-5 get real debates and their verdicts appear on the scan;  the expensive tier fires on exactly those 5, never the whole universe. *(DoD met 2026-07-18: POST /v1/scans/{id}/escalate creates+enqueues run_analysis for the top-K (score>0) as source=scan with a scan_id link (migration 0022); idempotent; each escalation counts against the daily analysis budget. Integration-asserted: EXACTLY top_k analyses created (not the universe), rollup carries each PM rating, second escalate is a no-op.)*
+- [x] **Mission Control UI:** the strategy-first workflow view — a single live
   stream "Understanding strategy → Extracting rules → Scanning N markets → Top
   matches (ranked, with per-market fit) → Running debate → Risk approved →
   Recommendation ready" — each stage streaming via the SSE hub. Clicking a match
   drills into the existing research / validation / idea surfaces. **DoD:** upload
-  → extract → scan → top-5 debated → recommendations reads as one coherent
-  workflow, resumable on reload.
-- [ ] **Recommendation → existing action rails:** a scan recommendation reuses
+  → extract → scan → top-5 debated → recommendations  reads as one coherent workflow, resumable on reload. *(DoD met, verified in-browser end-to-end: /mission-control/[scanId] stage strip lit live (Understanding -> Scanning -> Top matches -> Running debate -> Recommendation), ranked leaderboard with TOP-K badges, a 'Run the debate on top K' button, per-market debate rollup (debating... -> rating stars + conviction dial + drill-through), and a Top Recommendation banner. Polls while in flight; reload-resumable off the scan row.)*
+- [x] **Recommendation → existing action rails:** a scan recommendation reuses
   the existing idea card, conviction dial, and (when enabled) the two-tap demo
   execution — no new execution path. **DoD:** a top match with a convicted verdict
-  is executable on demo through the same audited two-tap flow; live stays out by
-  design.
+   is executable on demo through the same audited two-tap flow; live stays out by design. *(DoD met: recommendations drill into the EXISTING /research, /validation, and idea surfaces (which already carry the two-tap demo execute + conviction dial) -- no new execution path; escalated analyses ARE ordinary analyses, so their signals flow through validation -> conviction -> two-tap exactly as any other.)*
 
 ## Phase SIH-D — Richer ingestion (later; each gated on its dependency)
 

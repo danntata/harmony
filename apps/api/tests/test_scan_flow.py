@@ -107,6 +107,65 @@ def test_scan_is_owner_scoped():
     assert code == 404
 
 
+def _sql(query: str) -> str:
+    out = subprocess.run(
+        ["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "harmony",
+         "-d", "harmony", "-t", "-A", "-c", query],
+        capture_output=True, text=True, check=True,
+    )
+    return out.stdout.strip()
+
+
+def test_escalate_runs_top_k_and_rolls_up():
+    """SIH-C: the funnel closes — only the top-K escalate to the real debate,
+    and their verdicts roll up onto the scan."""
+    token = _register()
+    spec_id = _save_spec(token)
+    _, kicked = _req("POST", "/v1/scans", token, {"spec_id": spec_id, "top_k": 3})
+    scan_id = kicked["id"]
+    row = _wait_scan(token, scan_id)
+    assert row["status"] == "completed"
+    applicable = [r for r in row["results"] if r["score"] > 0]
+    assert len(applicable) > 3, "need more matches than top_k to prove the funnel"
+
+    code, esc = _req("POST", f"/v1/scans/{scan_id}/escalate", token)
+    assert code == 202, esc
+    assert esc["escalated"] == 3 and esc["already"] is False
+
+    # EXACTLY top_k analyses were created for this scan — not the whole universe
+    n = _sql(f"SELECT count(*) FROM analyses WHERE scan_id = '{scan_id}'")
+    assert n == "3", f"expected 3 escalated analyses, got {n}"
+    src = _sql(f"SELECT DISTINCT source FROM analyses WHERE scan_id = '{scan_id}'")
+    assert src == "scan"
+
+    # wait for the debates to land and roll up onto the scan
+    deadline = time.time() + 200
+    while time.time() < deadline:
+        _, s = _req("GET", f"/v1/scans/{scan_id}", token)
+        esc_rows = s.get("escalations", [])
+        if esc_rows and all(e["status"] in ("completed", "failed") for e in esc_rows):
+            break
+        time.sleep(4)
+    assert len(esc_rows) == 3
+    assert all(e["status"] == "completed" for e in esc_rows)
+    # each carries a PM rating (1–5) drilled from its report
+    assert all(isinstance(e["rating"], int) and 1 <= e["rating"] <= 5 for e in esc_rows)
+    # idempotent: a second escalate does not double-run
+    code, again = _req("POST", f"/v1/scans/{scan_id}/escalate", token)
+    assert again["already"] is True
+    assert _sql(f"SELECT count(*) FROM analyses WHERE scan_id = '{scan_id}'") == "3"
+
+
+def test_escalate_before_scan_completes_is_rejected():
+    token = _register()
+    spec_id = _save_spec(token)
+    _, kicked = _req("POST", "/v1/scans", token, {"spec_id": spec_id})
+    # immediately (scan still queued/running)
+    code, _ = _req("POST", f"/v1/scans/{kicked['id']}/escalate", token)
+    assert code in (409, 202)  # 409 if not yet done; 202 only if it already finished
+    _wait_scan(token, kicked["id"])  # let it finish so the stack is clean
+
+
 def test_scan_worker_down_then_recovers():
     """With the scan worker down the queued job simply waits (nothing lost,
     nothing else harmed); on restart arq drains it and the scan completes."""

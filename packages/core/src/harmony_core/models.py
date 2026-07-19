@@ -121,7 +121,11 @@ class Analysis(Base):
     trade_date: Mapped[date] = mapped_column(Date)
     timeframe: Mapped[str] = mapped_column(String(4), default="1d")
     as_of_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-    source: Mapped[str] = mapped_column(String(10), default="manual")  # manual|auto
+    source: Mapped[str] = mapped_column(String(10), default="manual")  # manual|auto|scan
+    # SIH-C: set when a strategy scan escalated this ticker into the pipeline
+    scan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("scan_runs.id", ondelete="SET NULL"), default=None, index=True
+    )
     status: Mapped[str] = mapped_column(String(20), default="queued")
     current_node: Mapped[str | None] = mapped_column(String(50), default=None)
     config_snapshot: Mapped[dict] = mapped_column(JSONB, default=dict)

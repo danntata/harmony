@@ -269,6 +269,12 @@ export default function StrategyHubPage() {
                 : scan.status === "failed" ? `failed: ${scan.error}`
                 : `${scan.results?.length ?? 0} markets ranked`}
             </span>
+            {scan.status === "completed" && (
+              <a href={`/mission-control/${scan.id}`} className="ml-auto text-xs font-semibold underline"
+                 style={{ color: "var(--gold)" }}>
+                Open in Mission Control → debate the top 5
+              </a>
+            )}
           </div>
           {scan.results && scan.results.length > 0 && (
             <div className="flex flex-col gap-1.5">
