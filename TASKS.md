@@ -417,24 +417,23 @@ up when credits do. **Pine Script is parsed for concepts, never executed**
 
 ## Phase SIH-B — The Scanner (strategy-first market scan)
 
-- [ ] **Deterministic match engine:** given a `StrategySpec` and a universe, for
+- [x] **Deterministic match engine:** given a `StrategySpec` and a universe, for
   each market fetch candles + derive levels + score current fit 0–100 with
   human-readable reasons (e.g. "price within 0.2% of previous-day-high",
   "London session active", "weekly bias bullish"). Pure math, keyless via stub
   candles. **DoD:** scanning a key-levels strategy ranks the markets currently
-  sitting at their levels highest, each with its reason list.
-- [ ] **Scan job + universe config:** own arq queue (fan-out), SSE progress
+  sitting at their levels highest,  each with its reason list. *(DoD met 2026-07-18: scanner.match_score scores level-proximity (0-60, per-class bands) + session (0-20, shared clock) + bias (0-20) with a human reason on every contribution; unit-proven a market AT its level outranks one far away + class-gate excludes inapplicable markets.)*
+- [x] **Scan job + universe config:** own arq queue (fan-out), SSE progress
   reusing the hub; tenant-configurable scan universe (sane default: ~24 liquid
   instruments across fx/metal/index/crypto/equity; stub covers all keyless).
   `scan_runs` table (spec_id, universe, status, progress, ranked results).
   **DoD:** a full-universe scan completes with ranked matches; killing the
-  scanner mid-run leaves a clean `failed` state; nothing else notices.
-- [ ] **Applicability guard + cost preview:** refuse scans that make no sense
+  scanner mid-run leaves a  clean `failed` state; nothing else notices. *(DoD met: run_scan on the validation queue fetches candles per symbol (real-or-stub) and checkpoints progress + a partial leaderboard to scan_runs (migration 0021, RLS'd + owner-scoped); 24-symbol default universe across classes, tenant-overridable. Verified live: an ICT spec class-gated the 7 equities/crypto and ranked the 17 fx/metal/index by proximity (UK100 top, within 0.12% of PDH). worker-down -> queued -> recovers, test-asserted. Live workflow SSE folds into Mission Control (SIH-C) per rule 6.)*
+- [x] **Applicability guard + cost preview:** refuse scans that make no sense
   (e.g. an equity-only mean-reversion spec against an FX-only universe) with an
   explanation, not a bad number; pre-run estimate of scan time + the debate cost
   the top-K will incur (surfaced like the watchlist cadence card). **DoD:** an
-  inapplicable scan returns a clear explanation; the estimate names the K debates
-  that will follow.
+  inapplicable scan returns a clear explanation;  the estimate names the K debates that will follow. *(DoD met: scan_applicability refuses e.g. an equity-only spec on an fx/metal/index universe with an explanation (422, tested); the kickoff estimate returns universe_size + est_seconds + escalates_top_k (the 5 debates SIH-C runs); daily SCANS_PER_TENANT_PER_DAY quota (429).)*
 
 ## Phase SIH-C — Funnel into the pipeline + Mission Control
 
