@@ -463,6 +463,203 @@ up when credits do. **Pine Script is parsed for concepts, never executed**
 
 ---
 
+# TASKS.md — Addendum: Final Polish (PS-A → PS-F, last before deployment)
+
+**Added 2026-07-22, synthesized from Dan's dictation.** Six concepts: (1) one
+admin registry for every external key, mapped to its consumers, like the LLM
+keys; (2) Fincept free-tier focus + dedupe of Harmony surfaces Fincept already
+covers; (3) a leaner, grouped nav; (4) TradingView-grade filterability
+everywhere; (5) a workflow-first view — watch TradingAgents hand off to
+Vibe-Trading, act on VT's output through the operator layer; (6) cleanup +
+thorough interaction testing before deploy.
+
+**Layering rule (every task):** nothing deleted, no schema dropped, no route
+broken. Retire behind runtime flags, regroup nav over existing pages, compose
+the workflow view from existing components/SSE. `docker compose up` + the
+XAUUSD-H4 journey must pass at every point. The existing release gate re-runs
+after PS-F with the additions below.
+
+**Grounded corrections vs. the discarded draft (verified against code, do not
+re-import its fictions):** auth is self-hosted (no Clerk); there is no
+`packages/quant` — Harmony's house quant is the Vibe-Trading sidecar
+(validation, backtests, Alpha Zoo: local, unlimited) and it always wins over
+metered Fincept modules; no personas/swarm/Stripe/Playwright exist; the real
+key surface today is: env — ALPHA_VANTAGE, TWELVEDATA, FRED, ANTHROPIC,
+OPENAI, VT_API_AUTH_KEY (generated), VAPID×3 (generated), RESEND or SMTP_*,
+OPERATOR_TOKEN (generated); DB — TenantProviderKey (anthropic/openai/google/
+deepseek/openrouter/ollama/alpha_vantage/polygon/finnhub) and ExecutionConfig
+(OANDA practice token); volume — Fincept's own in-terminal keys.
+**Fincept tier facts (from the live pricing page, account on Free Trial,
+325 CR):** free = Core + Scheduling modules at 0 credits/request, 350 credits,
+10 req/min, no concurrency; paid tiers meter the hosted Quant Library
+(Statistics/Numerical/Solver/Economics $10 · Analysis/Curves/Pricing/
+Instruments/Stochastic/Volatility $25 · Models/Portfolio/Risk/Regulatory/ML/
+Physics $50+). The pricing page meters only the Quant Library API — whether
+data browsing/charts/news/node editor are free is verified empirically in
+PS-B, not assumed.
+
+**Order:** PS-A `[parallel-ok]` · PS-B before PS-C (dedupe decides what nav
+must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
+
+## Phase PS-A — Integrations & Key Registry (every key, one admin surface)
+
+- [ ] **Dependency audit (do first):** trace every external-credential read in
+  the codebase (env + TenantProviderKey + ExecutionConfig + Fincept-volume)
+  and write `docs/integrations.md`: each entry with purpose, consumers (which
+  agent/tool/feature), required / conditional / optional, signup URL. Seed
+  from the verified list above. **DoD:** every credential read in code appears
+  in the doc; nothing in the doc lacks a real consumer.
+- [ ] **Registry backbone:** `integrations` table (slug, category, env_var,
+  required_level, signup_url, consumers JSONB, encrypted value, verified_at)
+  seeded from a config catalog; AES-GCM at rest (reuse existing encryption);
+  env vars stay as bootstrap fallback, DB wins; redis-published invalidation
+  for hot-reload, restart-required entries flagged honestly. **DoD:** a key
+  saved in the UI takes effect on the next analysis without a restart (for
+  hot-reloadable entries).
+- [ ] **Admin "Integrations" page:** category-grouped cards — one-sentence
+  purpose, consumer chips (e.g. Twelve Data → FX/metal price path · charts),
+  signup link, masked input, save, and **Test** (cheapest real verification
+  call per provider, sets verified_at or a specific error). VAPID and internal
+  tokens get "Generate" instead of signup. Fincept in-terminal keys appear as
+  informational "managed in-terminal" cards so this page is the single
+  checklist. **DoD:** a fresh deploy reaches fully-keyed from this one page,
+  top to bottom, without editing `.env` beyond bootstrap secrets.
+- [ ] **Degradation matrix, enforced:** each missing required key produces a
+  specific actionable blocked state at its feature ("Intraday FX needs a
+  Twelve Data key — Admin → Integrations"), fallback vendors label the report.
+  **DoD:** removing the Twelve Data key blocks an M15 EURUSD launch with that
+  message while a D1 equity run is untouched.
+- [ ] **Setup wizard hook:** first-boot dashboard checklist ("N of M required
+  integrations configured") linking to the page, dismissible once green.
+  **DoD:** reflects live registry status.
+
+## Phase PS-B — Fincept free-tier audit + dedupe (flags, not deletions)
+
+- [ ] **Free-tier audit (empirical, in our container):** walk the running
+  terminal; classify each feature local-free vs metered (module + credit
+  cost) vs paid-only; record rate-limit behavior as it manifests. Output
+  `docs/fincept-free-tier.md` with screenshots. **DoD:** every FIN-B operator
+  recipe cites only local-free entries; no documented workflow depends on a
+  paid module or assumes credits.
+- [ ] **Dedupe decision table:** per Harmony surface: keep / retire-behind-flag
+  / slim, with rationale, in `docs/dedupe-decisions.md`. Defaults (audit may
+  overturn): **retire** `/markets` (heatmap/breadth/calendar → Fincept);
+  **slim** the dashboard's generic market widgets (keep portfolio, signals,
+  demo P&L, active runs); **keep** all pipeline-native surfaces (Command
+  Center, Research, Ideas, Validation, Strategy Hub, Mission Control, Demo
+  Portfolio, Performance, Lab, Shadow, Autonomy, Admin). Never retire a
+  Harmony capability in favor of a *metered* Fincept module. **DoD:** table
+  reviewed by Dan before any flag flips.
+- [ ] **Flag-based retirement:** retired surfaces get runtime flags (default
+  off in personal mode); nav entries drop; routes resolve to a "moved to
+  Terminal" pointer page; code/schema untouched; flags flippable from admin.
+  **DoD:** flipping the flag restores `/markets` fully without a deploy; the
+  smoke journey passes in both flag states.
+- [ ] **Registry consolidation:** keys whose only consumer was a retired
+  surface become optional in PS-A's registry. **DoD:** required-set reflects
+  post-dedupe reality.
+
+## Phase PS-C — Navigation regroup (after dedupe)
+
+- [ ] **IA pass:** map every existing route (grep the route tree; today's 12
+  top-level entries + settings/detail pages) into ~6 groups — proposal:
+  **Trade Desk** (dashboard · ideas · portfolio · watchlist) · **Pipeline**
+  (journey board · command center · validation · autonomy) · **Research**
+  (research · strategy hub · mission control · lab) · **Insight**
+  (performance · shadow) · **Terminal** · **Operate** (admin · settings).
+  Nothing orphaned. **DoD:** route-map doc lists old → new for every page; a
+  crawler check finds no dead links.
+- [ ] **Nav implementation:** grouped nav with active states, old URLs still
+  landing somewhere sensible (redirects), frost-glass tokens. **DoD:** every
+  pre-existing bookmark resolves; both dedupe-flag states render sane nav.
+- [ ] **Command palette (⌘K):** fuzzy jump to any instrument, signal, report,
+  or page; alias-aware ("gold" → XAUUSD); recent items. **DoD:** "gold h4"
+  reaches the XAUUSD-H4 launch in one action; palette reaches all groups.
+
+## Phase PS-D — Deep filterability (TradingView-grade, shared engine) `[parallel-ok]`
+
+- [ ] **Shared filter engine:** one server-side query-builder (API) + one
+  filter-bar component (web); state URL-encoded (shareable, back-button-safe);
+  indexed server-side queries, never client-side filtering of unbounded
+  lists. **DoD:** the same grammar drives signals, analyses, reports, demo
+  trades, and performance.
+- [ ] **Criteria (from real columns):** symbol/multi · asset class · timeframe
+  · absolute+relative date ranges ("last 24h", "London session today") ·
+  session · direction · rating tier · confidence range · conviction range ·
+  status (incl. contested / needs_review / operator-rejected) · execution
+  state · outcome + R-range · validation thresholds (win-rate ≥, expectancy ≥,
+  max-DD ≤) · operator-note present. Numeric criteria are ranges, not
+  dropdowns. **DoD:** "H4 FX longs, London session, this month, conviction
+  ≥ 0.7, validated win-rate ≥ 55%, unexecuted" returns correct rows
+  (fixture-tested).
+- [ ] **Saved presets:** named per-user filters, pinnable to Trade Desk,
+  exportable as URL. **DoD:** a preset survives logout and renders identically
+  from its shared URL.
+- [ ] **Preset alerts:** "notify me when a new signal matches this preset" via
+  the existing dispatcher. **DoD:** a match fires a notification deep-linking
+  to the filtered view.
+
+## Phase PS-E — Workflow-first: the Signal Journey (after PS-C)
+
+Dan's ask verbatim: watch TradingAgents do its thing, watch the work move to
+Vibe-Trading, act on VT's output through the operator layer. Simplicity
+choice: **no new table** — the journey (Generation → Validation → Conviction
+Gate → Operator → Execution → Outcome) is composed from existing rows
+(analysis/events, validation, notes, orders, positions), exactly like the
+operator-api's `get_signal_thread`; materialize later only if measurably slow.
+
+- [ ] **Journey endpoint:** per-signal ordered stage records with status,
+  timestamps, and underlying artifact ids, composed from existing tables;
+  works for any historical signal. **DoD:** a full E2E signal renders a
+  complete, correctly-ordered journey; ordering agrees with the notification
+  thread.
+- [ ] **Journey board (Pipeline landing):** live columns per stage, signal
+  cards moving left→right via the SSE hub; cards show instrument/timeframe/
+  direction/dwell + stage summary (debate verdict → validation metrics →
+  conviction dial → operator status → fill → P&L); contested/needs_review
+  visually held at the gate; filterable via PS-D. **DoD:** an XAUUSD H4 launch
+  visibly traverses Generation → Validation → Gate → Execution after the
+  two-tap, without a refresh.
+- [ ] **Drill-downs reuse, don't rebuild:** clicking a card opens the existing
+  surface (Command Center, /validation, idea card, order detail) in a drawer.
+  **DoD:** zero new detail components.
+- [ ] **Operator handoff:** on gate cards, "Open in Terminal" plus a copyable
+  MCP snippet (`explain_signal(id)`); approve/reject lands back on the card
+  live. **DoD:** the FIN-B contested-signal recipe is executable end-to-end
+  from a Journey card.
+
+## Phase PS-F — Cleanup & thorough interaction QA (always last)
+
+- [ ] **Interaction audit matrix:** enumerate every interactive element per
+  page (buttons, inputs, toggles, drawers, filters, palette) in
+  `docs/qa-matrix.md`; walk it in-browser; each element performs its function,
+  loading/disabled states behave, inputs validate with sane error copy.
+  **DoD:** matrix 100% walked; defects fixed or explicitly waived with reason.
+- [ ] **Write-endpoint contract tests:** extend the existing hardening suite —
+  fuzz every write endpoint (malformed symbols, out-of-range numbers, bad
+  timeframes) asserting handled 4xx with actionable shapes, never 5xx.
+  **DoD:** fuzz pass produces zero 5xx.
+- [ ] **State-coverage sweep:** every list/detail surface verified in empty,
+  loading, error, degraded (missing key), and flag-off states, incl. pointer
+  pages. **DoD:** screenshot set committed to docs.
+- [ ] **Dead-weight sweep:** remove only orphans created by the regroup
+  (flag-retired code stays); lint/type pass clean. **DoD:** crawler finds no
+  orphaned routes; no unused components from the regroup remain.
+
+**Release-gate additions (append to the gate, re-run after PS-F):**
+- [ ] Fresh-deploy drill: clean stack brought fully operational using only the
+  Integrations page + wizard (no `.env` edits beyond bootstrap secrets); timed.
+- [ ] Journey E2E: the canonical XAUUSD H4 run observed end-to-end on the
+  Journey board, including the operator handoff and back.
+- [ ] Filter correctness: the composed fixture filter returns identical
+  results via UI, URL, and API.
+- [ ] Free-tier conformance: every operator recipe re-verified against
+  `docs/fincept-free-tier.md`; none touches a paid module.
+- [ ] Both-flag-states smoke: dedupe flags on and off each pass the core
+  journey.
+
+---
+
 ## Phase 13 — Production deployment
 
 - [ ] Production compose profile: resource limits, healthchecks, restart policies, log rotation; Caddy/Traefik reverse proxy with per-tenant custom domains + auto-TLS.
