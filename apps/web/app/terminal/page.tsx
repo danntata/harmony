@@ -65,6 +65,13 @@ export default function TerminalPage() {
             className="rounded-lg px-3 py-1 text-xs" style={{ color: "var(--ink-2)" }}>
             Reconnect
           </button>
+          <a
+            href={`${API}/v1/terminal/session?access_token=${encodeURIComponent(getToken() ?? "")}&_=${Date.now()}`}
+            target="_blank" rel="noopener noreferrer"
+            className="rounded-lg px-3 py-1 text-xs" style={{ color: "var(--ink-2)" }}
+            title="Open the terminal in its own browser tab (a fallback if embedding is blocked)">
+            Open in new tab ↗
+          </a>
           <button type="button" onClick={fullscreen}
             className="rounded-lg px-3 py-1 text-xs font-semibold"
             style={{ background: "var(--steel)", color: "var(--ground)" }}>

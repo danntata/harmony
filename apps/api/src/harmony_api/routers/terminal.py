@@ -45,8 +45,15 @@ _FRAME_ANCESTORS = "frame-ancestors 'self' " + " ".join(
 
 
 def _allow_embed(response) -> None:
+    # CSP frame-ancestors is the ONLY way to allow a *specific* cross-origin
+    # parent (web:3000 framing api:8000). X-Frame-Options can't express that —
+    # any value (DENY/SAMEORIGIN) blocks cross-origin framing — so it must be
+    # ABSENT here (Chrome honors frame-ancestors when XFO is not present).
     response.headers["Content-Security-Policy"] = _FRAME_ANCESTORS
-    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    # Starlette MutableHeaders is case-insensitive and has no .pop(); del is
+    # the supported removal. Drop XFO (ours or an upstream one) entirely.
+    if "x-frame-options" in response.headers:
+        del response.headers["x-frame-options"]
 
 
 def _mint_session(user_id: str) -> str:
@@ -97,6 +104,13 @@ async def open_session(request: Request, access_token: str | None = None):
         max_age=SESSION_HOURS * 3600, httponly=True, samesite="none",
         secure=True, path="/",
     )
+    # CHIPS (Chrome 114+): partition this cookie to the embedding top-level
+    # site so the cross-site iframe still receives it even when the browser
+    # blocks third-party cookies (Chrome's default). Appended manually to stay
+    # independent of the installed Starlette's set_cookie signature.
+    sc = response.headers.get("set-cookie")
+    if sc and "Partitioned" not in sc:
+        response.headers["set-cookie"] = sc + "; Partitioned"
     return response
 
 

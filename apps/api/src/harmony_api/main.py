@@ -62,7 +62,12 @@ app.add_middleware(
 async def security_headers(request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
+    # The Terminal stream is deliberately framed by the web app (a different
+    # origin), so it must NOT carry X-Frame-Options — the terminal router sets
+    # a CSP frame-ancestors allow-list instead. Everything else stays DENY.
+    path = request.url.path
+    if not (path.startswith("/v1/terminal") or path == "/websockify"):
+        response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("Cache-Control", "no-store")  # API responses are private
     return response
