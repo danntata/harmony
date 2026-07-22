@@ -532,6 +532,19 @@ must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
 - [ ] **Setup wizard hook:** first-boot dashboard checklist ("N of M required
   integrations configured") linking to the page, dismissible once green.
   **DoD:** reflects live registry status.
+- [ ] **Vendor budget guard (improvement #6):** record each provider's plan
+  limits on its registry card (e.g. Twelve Data free ≈ 8 req/min); the
+  evaluator + scanner treat provider 429s as first-class — cache-first,
+  skip-not-fail, label the report "fallback/indicative data". **DoD:** a
+  simulated Twelve Data 429 degrades a scan to labelled fallback instead of a
+  5xx, and the card shows the plan limit.
+- [ ] **`make real-smoke` — first-credits ritual (improvement #4):** one
+  command runs exactly one real analysis + one real validation + one real
+  strategy extraction against live keys, asserts the parser/`run_card`/spec
+  contracts, and prints measured cost. The day credits are added, surprises
+  happen here in 10 minutes, not scattered across live use. **DoD:** with keys
+  present it passes and prints per-call cost; with keys absent it skips
+  cleanly (like the integration suite).
 
 ## Phase PS-B — Fincept free-tier audit + dedupe (flags, not deletions)
 
@@ -627,9 +640,32 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
   MCP snippet (`explain_signal(id)`); approve/reject lands back on the card
   live. **DoD:** the FIN-B contested-signal recipe is executable end-to-end
   from a Journey card.
+- [ ] **One pipeline mental model (improvement #7):** a scan's escalated
+  signals (SIH-C) render into the Journey board and the Mission Control view
+  links to each signal's Journey — so there is ONE way to watch the work move,
+  not two disjoint workflow surfaces. **DoD:** a top-K escalation from a scan
+  appears as cards on the Journey board; Mission Control deep-links to them.
 
 ## Phase PS-F — Cleanup & thorough interaction QA (always last)
 
+- [ ] **Login brute-force protection (improvement #1):** the one real gap for
+  a public VPS — `/v1/auth/login` has no rate limit. Add a redis attempt
+  counter per email+IP with exponential backoff + lockout, reusing the
+  `rate_limit.py` pattern; failed-login attempts audited. **DoD:** N rapid bad
+  logins return 429 with Retry-After; a correct login after backoff succeeds;
+  test-asserted.
+- [ ] **Event retention/compaction (improvement #5):** `agent.reasoning`
+  deltas dominate DB growth (already a third of the DB in dev; 10-50× under
+  real LLM output). A purge-cron job drops reasoning deltas older than
+  RETENTION_DAYS, keeping `agent.completed` summaries + `decision.final` so
+  replay and reports stay intact. **DoD:** old reasoning rows are collected;
+  a compacted analysis still renders its report and a coherent (summary-level)
+  replay.
+- [ ] **Per-suite test tenants (improvement #8):** promote from standing
+  backlog — every integration suite provisions its own tenant so the shared-
+  tenant cron interference (the documented "flaky" class) disappears. **DoD:**
+  the full integration suite passes twice consecutively with no lifecycle
+  flakes.
 - [ ] **Interaction audit matrix:** enumerate every interactive element per
   page (buttons, inputs, toggles, drawers, filters, palette) in
   `docs/qa-matrix.md`; walk it in-browser; each element performs its function,
@@ -647,6 +683,16 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
   orphaned routes; no unused components from the regroup remain.
 
 **Release-gate additions (append to the gate, re-run after PS-F):**
+- [ ] **Backup & restore drill (improvement #2):** nightly `pg_dump` to a
+  mounted path + a documented volume-snapshot procedure; then the real proof —
+  wipe the pg volume, restore from the dump, and the XAUUSD-H4 journey still
+  passes. Timed; that recovery time is the RTO. (We chaos-test every process
+  dying but have no data-loss story — this closes it.)
+- [ ] **Production canary (improvement #3):** a daily worker cron runs one
+  synthetic stub journey (analysis → signal → validation row → stub-broker
+  order → notification) and fires an alert on failure. Converts silent
+  breakage on an unattended VPS into a notification. **DoD:** the canary
+  passes on a healthy stack and alerts when a core service is stopped.
 - [ ] Fresh-deploy drill: clean stack brought fully operational using only the
   Integrations page + wizard (no `.env` edits beyond bootstrap secrets); timed.
 - [ ] Journey E2E: the canonical XAUUSD H4 run observed end-to-end on the
