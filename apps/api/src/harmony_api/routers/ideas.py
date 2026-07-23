@@ -1,8 +1,9 @@
 import uuid
 
-from fastapi import APIRouter, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, HTTPException, Request
+from sqlalchemy import and_, select
 
+from harmony_core.filters import CRITERIA, build_signal_filters
 from harmony_core.models import OperatorNote, Signal, SignalValidation
 
 from ..deps import TenantSession
@@ -69,13 +70,22 @@ def _serialize(s: Signal) -> dict:
     }
 
 
+@router.get("/ideas/criteria")
+async def ideas_criteria():
+    """PS-D: the shared filter grammar, so the web filter-bar and the API agree
+    on field names and control types (single source of truth)."""
+    return {"criteria": CRITERIA}
+
+
 @router.get("/ideas")
 async def list_ideas(
     session: TenantSession,
+    request: Request,
     status: str = "active",
     limit: int = 50,
     ticker: str | None = None,
 ):
+    # legacy coarse view selector (active | closed | all) stays the base query
     query = select(Signal).limit(min(limit, 200))
     if ticker:
         query = query.where(Signal.ticker == ticker.upper().strip())
@@ -89,6 +99,15 @@ async def list_ideas(
         )
     else:
         query = query.order_by(Signal.created_at.desc())
+
+    # PS-D: layer the shared filter grammar on top (URL-encoded, indexed SQL).
+    # `status`/`limit`/`ticker` are consumed above; everything else is a filter.
+    b = build_signal_filters(dict(request.query_params))
+    if b.join_validation:
+        query = query.join(SignalValidation, SignalValidation.signal_id == Signal.id)
+    if b.conditions:
+        query = query.where(and_(*b.conditions))
+
     rows = (await session.execute(query)).scalars().all()
     validations = {
         v.signal_id: v
