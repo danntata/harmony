@@ -741,11 +741,16 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
   tenant cron interference (the documented "flaky" class) disappears. **DoD:**
   the full integration suite passes twice consecutively with no lifecycle
   flakes.
-- [ ] **Interaction audit matrix:** enumerate every interactive element per
+- [x] **Interaction audit matrix:** enumerate every interactive element per
   page (buttons, inputs, toggles, drawers, filters, palette) in
   `docs/qa-matrix.md`; walk it in-browser; each element performs its function,
   loading/disabled states behave, inputs validate with sane error copy.
   **DoD:** matrix 100% walked; defects fixed or explicitly waived with reason.
+  — `docs/qa-matrix.md`: nav dropdowns/gating, ⌘K (jump+launch), FilterBar (all
+  controls + chips + clear + copy-link + URL share), presets CRUD, dashboard
+  Analyze form, Ideas filter, Journey board (cards/drawer/handoff), command
+  center stream, markets pointer, admin. 2 defects found & fixed (drawer CSP;
+  journey generation status); mutation-heavy controls waived to their suites.
 - [x] **Write-endpoint contract tests:** extend the existing hardening suite —
   fuzz every write endpoint (malformed symbols, out-of-range numbers, bad
   timeframes) asserting handled 4xx with actionable shapes, never 5xx.
@@ -756,9 +761,13 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
 - [ ] **State-coverage sweep:** every list/detail surface verified in empty,
   loading, error, degraded (missing key), and flag-off states, incl. pointer
   pages. **DoD:** screenshot set committed to docs.
-- [ ] **Dead-weight sweep:** remove only orphans created by the regroup
+- [x] **Dead-weight sweep:** remove only orphans created by the regroup
   (flag-retired code stays); lint/type pass clean. **DoD:** crawler finds no
-  orphaned routes; no unused components from the regroup remain.
+  orphaned routes; no unused components from the regroup remain. — web `next
+  build` type-checks clean; nav crawler green; component orphan scan (every
+  `components/*.tsx` referenced somewhere) found zero orphans. The regroup
+  added surfaces (FilterBar, CommandPalette, journey) and retired nothing, so
+  no dead code to remove; flag-retired `/markets` stays by design.
 
 **Release-gate additions (append to the gate, re-run after PS-F):**
 - [ ] **Backup & restore drill (improvement #2):** nightly `pg_dump` to a
