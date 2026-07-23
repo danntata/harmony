@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authFetch, getToken } from "../../lib/auth";
 
-const TABS = ["Branding", "Users", "Engine", "Keys", "Templates", "Usage", "Audit"] as const;
+const TABS = ["Integrations", "Branding", "Users", "Engine", "Keys", "Templates", "Usage", "Audit"] as const;
 type Tab = (typeof TABS)[number];
 
 function Section({ children }: { children: React.ReactNode }) {
@@ -18,7 +18,7 @@ const btnStyle = { background: "var(--steel)", color: "var(--ground)" } as const
 export default function AdminPage() {
   const router = useRouter();
   const [allowed, setAllowed] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<Tab>("Branding");
+  const [tab, setTab] = useState<Tab>("Integrations");
   const [flash, setFlash] = useState<string | null>(null);
 
   useEffect(() => {
@@ -66,6 +66,7 @@ export default function AdminPage() {
         ))}
         {flash && <span className="ml-auto text-xs" style={{ color: "var(--gain)" }}>{flash} ✓</span>}
       </div>
+      {tab === "Integrations" && <IntegrationsTab onSaved={saved} />}
       {tab === "Branding" && <BrandingTab onSaved={saved} />}
       {tab === "Users" && <UsersTab onSaved={saved} />}
       {tab === "Engine" && <EngineTab onSaved={saved} />}
@@ -74,6 +75,212 @@ export default function AdminPage() {
       {tab === "Usage" && <UsageTab />}
       {tab === "Audit" && <AuditTab />}
     </div>
+  );
+}
+
+// ── Integrations (PS-A: every external key, one checklist) ────────────
+
+type IntegrationCard = {
+  slug: string; name: string; category: string; env_var: string | null;
+  required_level: "required" | "conditional" | "optional"; condition?: string;
+  signup_url?: string | null; pointer?: string; purpose: string;
+  consumers: string[]; test?: string | null; generate?: boolean;
+  hot_reload?: boolean; reload_note?: string; rate_limit_note?: string;
+  configured: boolean; source: "registry" | "env" | null;
+  value_last4: string | null; verified_at: string | null;
+  verify_error: string | null;
+};
+
+const LEVEL_STYLE: Record<string, { color: string; label: string }> = {
+  required: { color: "var(--loss)", label: "REQUIRED" },
+  conditional: { color: "var(--gold)", label: "CONDITIONAL" },
+  optional: { color: "var(--ink-3)", label: "OPTIONAL" },
+};
+
+function IntegrationsTab({ onSaved }: { onSaved: () => void }) {
+  const [items, setItems] = useState<IntegrationCard[]>([]);
+  const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [testing, setTesting] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<Record<string, string>>({});
+  const [generated, setGenerated] = useState<Record<string, string>>({});
+
+  const load = useCallback(() => {
+    authFetch("/v1/admin/integrations").then((r) => r.json())
+      .then((d) => setItems(d.items ?? [])).catch(() => {});
+  }, []);
+  useEffect(load, [load]);
+
+  async function save(slug: string) {
+    const value = inputs[slug];
+    if (!value) return;
+    const res = await authFetch(`/v1/admin/integrations/${slug}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (res.ok) {
+      const b = await res.json();
+      setInputs((s) => ({ ...s, [slug]: "" }));
+      onSaved();
+      if (!b.hot_reload && b.reload_note) {
+        setTestResult((s) => ({ ...s, [slug]: `saved — ${b.reload_note}` }));
+      }
+      load();
+    }
+  }
+
+  async function clear(slug: string) {
+    await authFetch(`/v1/admin/integrations/${slug}`, { method: "DELETE" });
+    load();
+  }
+
+  async function runTest(slug: string) {
+    setTesting(slug);
+    const res = await authFetch(`/v1/admin/integrations/${slug}/test`, { method: "POST" });
+    const b = await res.json();
+    setTesting(null);
+    setTestResult((s) => ({
+      ...s,
+      [slug]: res.ok ? (b.ok ? "✓ verified" : `✗ ${b.error}`) : `✗ ${b.detail}`,
+    }));
+    load();
+  }
+
+  async function generate(slug: string) {
+    const res = await authFetch(`/v1/admin/integrations/${slug}/generate`, { method: "POST" });
+    const b = await res.json();
+    setGenerated((s) => ({
+      ...s,
+      [slug]: res.ok
+        ? (b.token ? `${b.token}\n${b.note}` : `public: ${b.public_key}\nprivate: ${b.private_key}\n${b.note}`)
+        : `✗ ${b.detail}`,
+    }));
+  }
+
+  const categories = [...new Set(items.map((i) => i.category))];
+  const required = items.filter((i) => i.required_level === "required");
+  const readyCount = required.filter((i) => i.configured).length;
+
+  return (
+    <Section>
+      <div className="flex items-center gap-3">
+        <h2 className="font-display text-lg font-semibold">Integrations</h2>
+        <span className="rounded-full px-2.5 py-0.5 font-mono text-xs"
+          style={readyCount === required.length
+            ? { color: "var(--gain)", background: "color-mix(in srgb, var(--gain) 12%, transparent)" }
+            : { color: "var(--gold)", background: "color-mix(in srgb, var(--gold) 14%, transparent)" }}>
+          {readyCount}/{required.length} required configured
+        </span>
+      </div>
+      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
+        Every external key the platform consumes, mapped to what uses it. Work
+        top to bottom: sign up, paste, save, test. Registry values override
+        <code> .env</code> and hot-reload where marked.
+      </p>
+      {categories.map((cat) => (
+        <div key={cat} className="flex flex-col gap-2">
+          <h3 className="mt-2 text-sm font-semibold">{cat}</h3>
+          {items.filter((i) => i.category === cat).map((i) => {
+            const lvl = LEVEL_STYLE[i.required_level];
+            return (
+              <div key={i.slug} className="flex flex-col gap-1.5 rounded-xl p-3"
+                   style={{ background: "color-mix(in srgb, var(--steel) 6%, transparent)" }}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold">{i.name}</span>
+                  <span className="rounded-full px-2 py-0.5 text-[9px] font-bold tracking-wider"
+                        style={{ color: lvl.color, background: `color-mix(in srgb, ${lvl.color} 12%, transparent)` }}
+                        title={i.condition}>
+                    {lvl.label}{i.condition ? " *" : ""}
+                  </span>
+                  {i.configured ? (
+                    <span className="font-mono text-[10px]" style={{ color: "var(--gain)" }}>
+                      ● {i.source === "registry" ? `saved ····${i.value_last4}` : "from .env"}
+                      {i.verified_at ? " · verified" : ""}
+                    </span>
+                  ) : (
+                    <span className="font-mono text-[10px]" style={{ color: "var(--ink-3)" }}>○ not set</span>
+                  )}
+                  <span className="ml-auto flex gap-2 text-[11px]">
+                    {i.signup_url && (
+                      <a href={i.signup_url} target="_blank" rel="noopener noreferrer"
+                         className="underline" style={{ color: "var(--steel)" }}>get a key ↗</a>
+                    )}
+                    {i.pointer && <span style={{ color: "var(--ink-3)" }}>managed in {i.pointer}</span>}
+                  </span>
+                </div>
+                <p className="text-xs" style={{ color: "var(--ink-2)" }}>{i.purpose}</p>
+                <div className="flex flex-wrap gap-1">
+                  {i.consumers.map((c) => (
+                    <span key={c} className="rounded-full px-2 py-0.5 text-[9px] font-mono"
+                          style={{ background: "color-mix(in srgb, var(--steel) 12%, transparent)", color: "var(--ink-2)" }}>
+                      {c}
+                    </span>
+                  ))}
+                </div>
+                {i.rate_limit_note && (
+                  <span className="text-[10px]" style={{ color: "var(--gold)" }}>⚠ {i.rate_limit_note}</span>
+                )}
+                {!i.pointer && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!i.generate && (
+                      <input
+                        type="password" value={inputs[i.slug] ?? ""}
+                        onChange={(e) => setInputs((s) => ({ ...s, [i.slug]: e.target.value }))}
+                        placeholder={i.env_var ? `${i.env_var} value` : "value"}
+                        className={inputCls + " flex-1 min-w-[180px]"} autoComplete="off"
+                      />
+                    )}
+                    {!i.generate && (
+                      <button type="button" onClick={() => save(i.slug)}
+                              disabled={!inputs[i.slug]} className={btnCls} style={btnStyle}>
+                        Save
+                      </button>
+                    )}
+                    {i.generate && (
+                      <button type="button" onClick={() => generate(i.slug)}
+                              className={btnCls} style={btnStyle}>
+                        Generate
+                      </button>
+                    )}
+                    {i.test && i.configured && (
+                      <button type="button" onClick={() => runTest(i.slug)}
+                              disabled={testing === i.slug}
+                              className={btnCls}
+                              style={{ background: "color-mix(in srgb, var(--gold) 20%, transparent)", color: "var(--ink-1)" }}>
+                        {testing === i.slug ? "Testing…" : "Test"}
+                      </button>
+                    )}
+                    {i.source === "registry" && (
+                      <button type="button" onClick={() => clear(i.slug)}
+                              className="text-xs underline" style={{ color: "var(--loss)" }}>
+                        clear
+                      </button>
+                    )}
+                  </div>
+                )}
+                {testResult[i.slug] && (
+                  <span className="font-mono text-[11px]"
+                        style={{ color: testResult[i.slug].startsWith("✓") ? "var(--gain)"
+                                 : testResult[i.slug].startsWith("saved") ? "var(--gold)" : "var(--loss)" }}>
+                    {testResult[i.slug]}
+                  </span>
+                )}
+                {i.verify_error && !testResult[i.slug] && (
+                  <span className="font-mono text-[11px]" style={{ color: "var(--loss)" }}>
+                    last test: ✗ {i.verify_error}
+                  </span>
+                )}
+                {generated[i.slug] && (
+                  <pre className="overflow-x-auto rounded-lg p-2 text-[10px]"
+                       style={{ background: "color-mix(in srgb, var(--steel) 10%, transparent)" }}>
+                    {generated[i.slug]}
+                  </pre>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </Section>
   );
 }
 

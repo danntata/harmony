@@ -18,6 +18,7 @@ from .routers import (
     dashboard,
     execution,
     ideas,
+    integrations,
     lab,
     markets,
     notifications,
@@ -42,6 +43,10 @@ async def lifespan(app: FastAPI):
     app.state.db = make_session_factory(engine)
     app.state.redis = aioredis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     app.state.arq = await create_pool(RedisSettings.from_dsn(os.environ["REDIS_URL"]))
+    # PS-A: repopulate redis with stored integration ciphertext (PG is truth)
+    from .routers.integrations import sync_integrations_to_redis
+
+    await sync_integrations_to_redis(app.state.db, app.state.redis)
     yield
     await app.state.arq.aclose()
     await app.state.redis.aclose()
@@ -94,6 +99,7 @@ app.include_router(lab.router, prefix="/v1")
 app.include_router(account.router, prefix="/v1")
 app.include_router(execution.router, prefix="/v1")
 app.include_router(alpha.router, prefix="/v1")
+app.include_router(integrations.router, prefix="/v1")
 app.include_router(shadow.router, prefix="/v1")
 app.include_router(strategy_hub.router, prefix="/v1")
 app.include_router(scans.router, prefix="/v1")

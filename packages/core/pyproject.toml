@@ -8,6 +8,8 @@ dependencies = [
     "asyncpg>=0.29",
     "pydantic>=2.7",
     "httpx>=0.27",
+    # harmony_core.secrets (AES-GCM for stored credentials, PS-A)
+    "cryptography>=43.0",
 ]
 
 [build-system]

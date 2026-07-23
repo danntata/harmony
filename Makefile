@@ -49,6 +49,14 @@ release-gate:
 	@until docker compose exec -T worker python -c "import urllib.request;urllib.request.urlopen('http://vibetrading:8000/health')" > /dev/null 2>&1; do sleep 3; done
 	@until curl -sf http://localhost:3000 > /dev/null; do sleep 2; done
 	@sleep 5
-	HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q
+	HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q --ignore=apps/api/tests/test_real_smoke.py
 	$(MAKE) skeleton-check
 	@echo "RELEASE GATE: PASS"
+
+# First-credits ritual: run one real analysis + extraction against LIVE
+# providers and assert the parser contracts. Run this the day you add credits.
+# Needs ENGINE_MODE=real (+ EXTRACTION_MODE=real for the extraction check) and
+# real keys in .env; costs real money.
+real-smoke:
+	@echo "real-smoke: one real analysis + extraction against live providers (costs money)"
+	HARMONY_REAL_SMOKE=1 HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests/test_real_smoke.py -q -s

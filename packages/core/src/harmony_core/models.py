@@ -740,6 +740,27 @@ class JournalTrade(Base):
     pnl: Mapped[float | None] = mapped_column(Numeric(14, 2), default=None)
 
 
+class Integration(Base):
+    """PS-A: one stored external-credential value, keyed by catalog slug.
+
+    Deployment-level (replaces `.env`), so deliberately GLOBAL — no tenant_id,
+    no RLS — and admin-gated at the API. Per-tenant LLM keys stay in
+    TenantProviderKey; the OANDA token stays in ExecutionConfig."""
+
+    __tablename__ = "integrations"
+
+    slug: Mapped[str] = mapped_column(String(40), primary_key=True)
+    encrypted_value: Mapped[bytes] = mapped_column(LargeBinary)
+    value_last4: Mapped[str | None] = mapped_column(String(4), default=None)
+    verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+    verify_error: Mapped[str | None] = mapped_column(Text, default=None)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class NotificationTemplate(Base):
     """Tenant override for notification copy; absent row = platform default."""
 

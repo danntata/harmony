@@ -72,8 +72,15 @@ def _in_quiet_hours(settings: NotificationSettings | None, tz_name: str) -> bool
     return hour >= start or hour < end  # window crosses midnight
 
 
-async def _send_email(to: str, subject: str, body_html: str, from_name: str) -> None:
-    resend_key = os.environ.get("RESEND_API_KEY")
+async def _send_email(to: str, subject: str, body_html: str, from_name: str,
+                      redis=None) -> None:
+    # registry value (admin-saved, hot-reload) wins over env (PS-A)
+    resend_key = None
+    if redis is not None:
+        from harmony_core.integrations import resolve as _resolve_key
+
+        resend_key = await _resolve_key(redis, "resend")
+    resend_key = resend_key or os.environ.get("RESEND_API_KEY")
     sender = os.environ.get("EMAIL_FROM", "research@harmonycapital.dev")
     if resend_key:
         async with httpx.AsyncClient(timeout=15) as client:
@@ -245,7 +252,8 @@ async def dispatch(
             if not quiet and await _enabled(session, user_id, notif_type, "email"):
                 try:
                     await _send_email(
-                        user.email, f"{title}", _email_html(brand, title, body, link), brand
+                        user.email, f"{title}", _email_html(brand, title, body, link), brand,
+                        redis=ctx.get("redis"),
                     )
                 except Exception:  # noqa: BLE001
                     log.exception("email send failed for %s", user.email)

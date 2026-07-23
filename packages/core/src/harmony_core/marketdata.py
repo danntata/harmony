@@ -158,7 +158,9 @@ async def get_candles(redis, ticker: str, interval: str = "1d") -> dict:
     candles = None
     source = "stub"
     asset_class = classify(ticker)
-    td_key = os.environ.get("TWELVEDATA_API_KEY", "")
+    from .integrations import resolve as _resolve_key
+
+    td_key = await _resolve_key(redis, "twelvedata") or ""
     if asset_class in ("fx", "metal") and td_key:
         try:
             candles = await _twelvedata_candles(ticker, td_key, interval)
@@ -166,7 +168,7 @@ async def get_candles(redis, ticker: str, interval: str = "1d") -> dict:
         except Exception:  # noqa: BLE001
             candles = None
     if candles is None and interval == "1d" and asset_class in ("equity", "index"):
-        av_key = os.environ.get("ALPHA_VANTAGE_API_KEY", "")
+        av_key = await _resolve_key(redis, "alpha_vantage") or ""
         if av_key:
             try:
                 candles = await _alpha_vantage_candles(ticker, av_key)

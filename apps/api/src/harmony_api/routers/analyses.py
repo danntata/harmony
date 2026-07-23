@@ -1,3 +1,4 @@
+import os
 import uuid
 from datetime import date
 
@@ -50,6 +51,20 @@ async def create_analysis(
     await check_tenant_concurrency(session, auth.tenant_id)
 
     ticker = body.ticker.upper().strip().rstrip("+")
+
+    # PS-A degradation matrix: a specific, actionable block/label when the
+    # data key this run needs is missing (never a generic error). STRICT mode
+    # (real deployments) hard-blocks; dev proceeds on labeled stub data.
+    from harmony_core.integrations import missing_data_key
+
+    warning = await missing_data_key(
+        request.app.state.redis, classify(ticker), body.timeframe
+    )
+    strict = os.environ.get("STRICT_DATA_REQUIREMENTS") == "1" or (
+        await request.app.state.redis.get("config:strict_data") == "1"
+    )
+    if warning and strict:
+        raise HTTPException(422, warning)
     from datetime import datetime, timezone
 
     from harmony_core.timeframes import last_closed_boundary

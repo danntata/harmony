@@ -94,6 +94,15 @@ export default function ExecutiveDashboard() {
   const [ticker, setTicker] = useState("NVDA");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // PS-A setup wizard: live registry status, admin-only, dismissible
+  const [wizard, setWizard] = useState<{ required_ready: number; required_total: number; green: boolean } | null>(null);
+  useEffect(() => {
+    if (localStorage.getItem("harmony.wizard.dismissed")) return;
+    authFetch("/v1/admin/integrations/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => { if (s && !s.green) setWizard(s); })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!getToken()) {
@@ -137,6 +146,22 @@ export default function ExecutiveDashboard() {
 
   return (
     <div className="flex flex-col gap-5">
+      {wizard && (
+        <div className="glass flex flex-wrap items-center gap-3 px-4 py-2.5"
+             style={{ border: "1px solid color-mix(in srgb, var(--gold) 40%, var(--border))" }}>
+          <span className="text-sm">
+            ⚙ Setup: <b>{wizard.required_ready} of {wizard.required_total}</b> required
+            integrations configured
+          </span>
+          <a href="/admin" className="text-sm underline" style={{ color: "var(--gold)" }}>
+            Finish in Admin → Integrations
+          </a>
+          <button type="button" className="ml-auto text-xs underline" style={{ color: "var(--ink-3)" }}
+            onClick={() => { localStorage.setItem("harmony.wizard.dismissed", "1"); setWizard(null); }}>
+            dismiss
+          </button>
+        </div>
+      )}
       {/* stat tiles */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="glass p-4">

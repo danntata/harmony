@@ -112,7 +112,9 @@ async def earnings_calendar(redis, watchlist: set[str]) -> dict:
     rows: list[dict] | None = json.loads(cached) if cached else None
     if rows is None:
         rows = []
-        key = os.environ.get("ALPHA_VANTAGE_API_KEY", "")
+        from .integrations import resolve as _resolve_key
+
+        key = await _resolve_key(redis, "alpha_vantage") or ""
         if key:
             try:
                 async with httpx.AsyncClient(timeout=20) as client:
