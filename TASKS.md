@@ -741,10 +741,13 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
   `docs/qa-matrix.md`; walk it in-browser; each element performs its function,
   loading/disabled states behave, inputs validate with sane error copy.
   **DoD:** matrix 100% walked; defects fixed or explicitly waived with reason.
-- [ ] **Write-endpoint contract tests:** extend the existing hardening suite —
+- [x] **Write-endpoint contract tests:** extend the existing hardening suite —
   fuzz every write endpoint (malformed symbols, out-of-range numbers, bad
   timeframes) asserting handled 4xx with actionable shapes, never 5xx.
-  **DoD:** fuzz pass produces zero 5xx.
+  **DoD:** fuzz pass produces zero 5xx. — `test_fuzz_flow.py`: enumerates
+  every POST/PUT/PATCH from openapi.json, throws 8 malformed bodies at each
+  (SQLi-ish symbols, out-of-range/overflow numbers, wrong types, bad
+  timeframes, 5000-char strings, null bytes). Result: zero 5xx.
 - [ ] **State-coverage sweep:** every list/detail surface verified in empty,
   loading, error, degraded (missing key), and flag-off states, incl. pointer
   pages. **DoD:** screenshot set committed to docs.
