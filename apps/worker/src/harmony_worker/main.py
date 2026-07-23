@@ -246,6 +246,12 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
                 timeframe=timeframe, as_of_at=as_of_at,
             )
             await session.commit()
+            # PS-D: alert on presets this fresh signal already matches (presets
+            # with VT thresholds fire later, post-validation — dedup guards it)
+            if signal is not None:
+                from .preset_alerts import evaluate_preset_alerts
+
+                await evaluate_preset_alerts(ctx, tid, signal.id)
             # VT-A: every executable signal gets a second opinion on the
             # dedicated low-priority validation queue — unless the tenant's
             # daily validation quota is spent (backtests are compute-heavy;
@@ -466,6 +472,12 @@ async def maybe_auto_execute(ctx, signal_id: str, tenant_id: str) -> None:
     )
 
     sid, tid = uuid.UUID(signal_id), uuid.UUID(tenant_id)
+    # PS-D: post-validation is when VT thresholds (conviction/win-rate) exist —
+    # re-check preset alerts here (dedup makes it at-most-once per signal).
+    from .preset_alerts import evaluate_preset_alerts
+
+    await evaluate_preset_alerts(ctx, tid, sid)
+
     async with _tenant_session(ctx, tid) as session:
         signal = await session.get(Signal, sid)
         if (signal is None or signal.status != "active"

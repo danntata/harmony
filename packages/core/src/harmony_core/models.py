@@ -763,6 +763,29 @@ class Integration(Base):
     )
 
 
+class FilterPreset(Base):
+    """PS-D: a named, saved filter — per user, tenant-scoped (RLS). `query` is
+    the URL query string (the filter state IS the URL, so a preset renders
+    identically from its shared link). `alert` opts the preset into
+    notify-on-new-match (PS-D task 4)."""
+
+    __tablename__ = "filter_presets"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(80))
+    entity: Mapped[str] = mapped_column(String(20), default="signals")
+    query: Mapped[str] = mapped_column(Text, default="")
+    pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    alert: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class NotificationTemplate(Base):
     """Tenant override for notification copy; absent row = platform default."""
 

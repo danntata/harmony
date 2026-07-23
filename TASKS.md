@@ -617,12 +617,17 @@ must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
 
 ## Phase PS-D — Deep filterability (TradingView-grade, shared engine) `[parallel-ok]`
 
-- [ ] **Shared filter engine:** one server-side query-builder (API) + one
+- [x] **Shared filter engine:** one server-side query-builder (API) + one
   filter-bar component (web); state URL-encoded (shareable, back-button-safe);
   indexed server-side queries, never client-side filtering of unbounded
   lists. **DoD:** the same grammar drives signals, analyses, reports, demo
-  trades, and performance.
-- [ ] **Criteria (from real columns):** symbol/multi · asset class · timeframe
+  trades, and performance. — `harmony_core/filters.py`: one URL convention +
+  operator set; `build_signal_filters` (full signals grammar) +
+  `build_generic_filters` (analyses/reports/trades/performance columns);
+  `components/FilterBar.tsx` reads the CRITERIA catalog from GET
+  /ideas/criteria and keeps all state in the URL. Browser-verified: shared
+  link restores chips + narrows.
+- [x] **Criteria (from real columns):** symbol/multi · asset class · timeframe
   · absolute+relative date ranges ("last 24h", "London session today") ·
   session · direction · rating tier · confidence range · conviction range ·
   status (incl. contested / needs_review / operator-rejected) · execution
@@ -630,13 +635,27 @@ must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
   max-DD ≤) · operator-note present. Numeric criteria are ranges, not
   dropdowns. **DoD:** "H4 FX longs, London session, this month, conviction
   ≥ 0.7, validated win-rate ≥ 55%, unexecuted" returns correct rows
-  (fixture-tested).
-- [ ] **Saved presets:** named per-user filters, pinnable to Trade Desk,
+  (fixture-tested). — 18 criteria, all from real columns (Signal +
+  SignalValidation join + PaperOrder/OperatorNote exists). Ranges via
+  `_gte`/`_lte`; session via UTC-hour bounds; date windows keyword+ISO.
+  `test_filters_flow.py` seeds a spread and asserts the flagship query returns
+  EXACTLY the matches; `test_filters_unit.py` (9) guards the grammar.
+- [x] **Saved presets:** named per-user filters, pinnable to Trade Desk,
   exportable as URL. **DoD:** a preset survives logout and renders identically
-  from its shared URL.
-- [ ] **Preset alerts:** "notify me when a new signal matches this preset" via
+  from its shared URL. — `filter_presets` table (RLS, migration 0025),
+  `routers/presets.py` (CRUD, ownership-scoped), FilterBar presets dropdown
+  (save/apply/pin/alert/delete). Preset stores the URL query, so applying it
+  rewrites the URL identically → shareable. `test_presets_flow.py`: CRUD +
+  cross-user 404 isolation + server-persistence.
+- [x] **Preset alerts:** "notify me when a new signal matches this preset" via
   the existing dispatcher. **DoD:** a match fires a notification deep-linking
-  to the filtered view.
+  to the filtered view. — `preset.alert` flag; `preset_alerts.py` evaluates
+  alert-presets at signal-creation AND post-validation (so VT-threshold
+  presets fire once data exists), with a Redis (preset,signal) dedup guard;
+  dispatches `preset_match` via the existing dispatcher with
+  `data.path=/ideas?…`. Worker probe proved: fired 1, title "New match: …",
+  deep-link to the filtered view, second eval 0 (dedup). `test_presets_flow.py`
+  locks the match decision from the stored query string.
 
 ## Phase PS-E — Workflow-first: the Signal Journey (after PS-C)
 

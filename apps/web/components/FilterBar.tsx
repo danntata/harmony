@@ -42,18 +42,22 @@ function readURL(): Values {
   return out;
 }
 
+type Preset = { id: string; name: string; query: string; pinned: boolean; alert: boolean };
+
 export default function FilterBar({
   criteriaUrl = "/v1/ideas/criteria",
+  entity = "signals",
   onChange,
-  presetSlot,
 }: {
   criteriaUrl?: string;
+  entity?: string;
   onChange: (queryString: string) => void;
-  presetSlot?: React.ReactNode;
 }) {
   const [criteria, setCriteria] = useState<Criterion[] | null>(null);
   const [values, setValues] = useState<Values>(readURL);
   const [open, setOpen] = useState(false);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [presetsOpen, setPresetsOpen] = useState(false);
 
   useEffect(() => {
     authFetch(criteriaUrl)
@@ -61,6 +65,14 @@ export default function FilterBar({
       .then((d) => setCriteria(d.criteria ?? []))
       .catch(() => setCriteria([]));
   }, [criteriaUrl]);
+
+  const loadPresets = useCallback(() => {
+    authFetch(`/v1/presets?entity=${entity}`)
+      .then((r) => r.json())
+      .then((d) => setPresets(d.items ?? []))
+      .catch(() => {});
+  }, [entity]);
+  useEffect(() => { loadPresets(); }, [loadPresets]);
 
   // reserved (non-filter) params we must preserve when rewriting the URL
   const RESERVED = useMemo(() => new Set(["status", "limit", "ticker", "preset"]), []);
@@ -109,6 +121,35 @@ export default function FilterBar({
     if (typeof window !== "undefined") navigator.clipboard?.writeText(window.location.href).catch(() => {});
   }
 
+  function applyPreset(p: Preset) {
+    const next: Values = {};
+    new URLSearchParams(p.query).forEach((v, k) => { if (!RESERVED.has(k)) next[k] = v; });
+    apply(next);
+    setPresetsOpen(false);
+  }
+  async function savePreset() {
+    const name = typeof window !== "undefined" ? window.prompt("Name this filter preset:") : null;
+    if (!name) return;
+    const query = serialize(values)
+      .split("&").filter((kv) => kv && !["status=", "limit=", "ticker=", "preset="].some((r) => kv.startsWith(r)))
+      .join("&");
+    await authFetch("/v1/presets", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, query, entity }),
+    });
+    loadPresets();
+  }
+  async function patchPreset(id: string, patch: Partial<Preset>) {
+    await authFetch(`/v1/presets/${id}`, {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch),
+    });
+    loadPresets();
+  }
+  async function deletePreset(id: string) {
+    await authFetch(`/v1/presets/${id}`, { method: "DELETE" });
+    loadPresets();
+  }
+
   const activeParams = Object.keys(values).filter((k) => !RESERVED.has(k) && values[k] !== "");
   const activeCount = activeParams.length;
 
@@ -144,7 +185,44 @@ export default function FilterBar({
             </button>
           ))}
         </div>
-        {presetSlot}
+        {/* saved presets */}
+        <div className="relative">
+          <button type="button" onClick={() => setPresetsOpen((o) => !o)}
+            className="flex items-center gap-1 rounded-lg px-2.5 py-1 text-sm"
+            style={{ border: "1px solid var(--border)", color: "var(--ink-2)" }}>
+            ★ Presets{presets.length > 0 && ` (${presets.length})`}
+          </button>
+          {presetsOpen && (
+            <div className="glass absolute right-0 z-50 mt-1 flex w-72 flex-col gap-1 rounded-xl p-2 shadow-lg"
+                 style={{ border: "1px solid var(--border)" }}>
+              {presets.length === 0 && (
+                <p className="px-2 py-1 text-xs" style={{ color: "var(--ink-3)" }}>No saved presets yet.</p>
+              )}
+              {presets.map((p) => (
+                <div key={p.id} className="flex items-center gap-1 rounded-lg px-2 py-1 text-sm"
+                     style={{ background: "color-mix(in srgb, var(--steel) 8%, transparent)" }}>
+                  <button type="button" onClick={() => applyPreset(p)}
+                    className="flex-1 truncate text-left hover:underline" title={p.query}>
+                    {p.pinned && <span style={{ color: "var(--gold)" }}>★ </span>}{p.name}
+                  </button>
+                  <button type="button" onClick={() => patchPreset(p.id, { pinned: !p.pinned })}
+                    title={p.pinned ? "Unpin" : "Pin to top"} className="px-1 text-xs"
+                    style={{ color: p.pinned ? "var(--gold)" : "var(--ink-3)" }}>📌</button>
+                  <button type="button" onClick={() => patchPreset(p.id, { alert: !p.alert })}
+                    title={p.alert ? "Alerts on — notify on new matches" : "Enable match alerts"} className="px-1 text-xs"
+                    style={{ color: p.alert ? "var(--steel)" : "var(--ink-3)" }}>🔔</button>
+                  <button type="button" onClick={() => deletePreset(p.id)} title="Delete"
+                    className="px-1 text-xs" style={{ color: "var(--ink-3)" }}>✕</button>
+                </div>
+              ))}
+              <button type="button" onClick={savePreset}
+                className="mt-1 rounded-lg px-2 py-1.5 text-sm font-semibold"
+                style={{ background: "var(--steel)", color: "var(--ground)" }}>
+                + Save current filter
+              </button>
+            </div>
+          )}
+        </div>
         {activeCount > 0 && (
           <button type="button" onClick={clearAll} className="text-xs underline" style={{ color: "var(--ink-3)" }}>
             Clear
