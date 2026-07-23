@@ -6,6 +6,12 @@ from harmony_core.models import DEFAULT_TENANT_ID, Membership, Tenant, User
 
 from ..auth import AuthContext, create_token, hash_password, verify_password
 from ..deps import Auth
+from ..rate_limit import (
+    check_login_lock,
+    clear_login_attempts,
+    client_ip,
+    record_login_failure,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -49,11 +55,16 @@ async def register(body: Credentials, request: Request):
 
 @router.post("/login", response_model=TokenResponse)
 async def login(body: Credentials, request: Request):
+    redis = request.app.state.redis
+    ip = client_ip(request)
+    # PS-F: brute-force lockout check BEFORE any credential work
+    await check_login_lock(redis, body.email, ip)
     async with request.app.state.db() as session:
         user = (
             await session.execute(select(User).where(User.email == body.email))
         ).scalar_one_or_none()
         if user is None or not verify_password(body.password, user.password_hash):
+            await record_login_failure(redis, body.email, ip)
             raise HTTPException(401, "invalid email or password")
         if not user.is_active:
             raise HTTPException(403, "account disabled")
@@ -63,9 +74,10 @@ async def login(body: Credentials, request: Request):
             from ..crypto import decrypt_secret
 
             if not body.mfa_code:
-                raise HTTPException(401, "mfa_required")
+                raise HTTPException(401, "mfa_required")  # not a failure — needs 2nd factor
             totp = pyotp.TOTP(decrypt_secret(user.mfa_secret))
             if not totp.verify(body.mfa_code, valid_window=1):
+                await record_login_failure(redis, body.email, ip)
                 raise HTTPException(401, "invalid MFA code")
         membership = (
             await session.execute(
@@ -77,6 +89,7 @@ async def login(body: Credentials, request: Request):
         ctx = AuthContext(
             user_id=user.id, tenant_id=membership.tenant_id, role=membership.role
         )
+    await clear_login_attempts(redis, body.email, ip)  # clean slate on success
     return TokenResponse(access_token=create_token(ctx), email=user.email, role=ctx.role)
 
 

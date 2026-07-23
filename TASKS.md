@@ -712,12 +712,18 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
 
 ## Phase PS-F — Cleanup & thorough interaction QA (always last)
 
-- [ ] **Login brute-force protection (improvement #1):** the one real gap for
+- [x] **Login brute-force protection (improvement #1):** the one real gap for
   a public VPS — `/v1/auth/login` has no rate limit. Add a redis attempt
   counter per email+IP with exponential backoff + lockout, reusing the
   `rate_limit.py` pattern; failed-login attempts audited. **DoD:** N rapid bad
   logins return 429 with Retry-After; a correct login after backoff succeeds;
-  test-asserted.
+  test-asserted. — `rate_limit.py`: `check_login_lock` (pre-credential) +
+  `record_login_failure` (per email+ip counter, exp-backoff lockout 30s→1h
+  cap) + `clear_login_attempts` (on success); failures logged to
+  `harmony.security`; XFF-aware `client_ip`. Wired into `/auth/login` (bad
+  password + bad MFA count; mfa_required does not). `test_login_ratelimit_flow.py`:
+  rapid bad → 429 + Retry-After, correct pw refused while locked, recovers
+  after clear, scoped per-account (a bystander on the same IP is unaffected).
 - [ ] **Event retention/compaction (improvement #5):** `agent.reasoning`
   deltas dominate DB growth (already a third of the DB in dev; 10-50× under
   real LLM output). A purge-cron job drops reasoning deltas older than
