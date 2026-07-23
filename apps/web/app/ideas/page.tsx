@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import AssetBadge from "../../components/AssetBadge";
+import FilterBar from "../../components/FilterBar";
 import ConvictionDial from "../../components/ConvictionDial";
 import Disclaimer from "../../components/Disclaimer";
 import { AssetClass, formatPrice, hasPips, pipDistance } from "../../lib/instruments";
@@ -345,10 +346,12 @@ function IdeaCard({ idea, execEnabled }: { idea: Idea; execEnabled: boolean }) {
 
 export default function IdeasPage() {
   const router = useRouter();
-  const [view, setView] = useState<"active" | "closed">("active");
+  const [view, setView] = useState<"active" | "closed" | "all">("active");
   const [items, setItems] = useState<Idea[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [execEnabled, setExecEnabled] = useState(false);
+  // filter state lives in the URL; FilterBar hands us the query string
+  const filterQS = useRef<string>("");
 
   useEffect(() => {
     authFetch("/v1/execution/status")
@@ -358,11 +361,18 @@ export default function IdeasPage() {
   }, []);
 
   const load = useCallback(() => {
-    authFetch(`/v1/ideas?status=${view}`)
+    const qs = filterQS.current ? `&${filterQS.current}` : "";
+    authFetch(`/v1/ideas?status=${view}&limit=200${qs}`)
       .then((r) => r.json())
       .then((d) => { setItems(d.items ?? []); setLoaded(true); })
       .catch(() => setLoaded(true));
   }, [view]);
+
+  const onFilterChange = useCallback((qs: string) => {
+    filterQS.current = qs;
+    setLoaded(false);
+    load();
+  }, [load]);
 
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
@@ -374,7 +384,7 @@ export default function IdeasPage() {
       <div className="glass flex items-center gap-3 px-5 py-3">
         <h1 className="font-display text-2xl">Trade ideas</h1>
         <span className="ml-auto flex gap-1">
-          {(["active", "closed"] as const).map((v) => (
+          {(["active", "closed", "all"] as const).map((v) => (
             <button
               key={v}
               type="button"
@@ -391,6 +401,8 @@ export default function IdeasPage() {
           ))}
         </span>
       </div>
+
+      <FilterBar onChange={onFilterChange} />
 
       {!loaded ? (
         <div className="glass p-8 text-sm" style={{ color: "var(--ink-3)" }}>Loading…</div>
