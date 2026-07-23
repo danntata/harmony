@@ -586,20 +586,34 @@ must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
 
 ## Phase PS-C — Navigation regroup (after dedupe)
 
-- [ ] **IA pass:** map every existing route (grep the route tree; today's 12
+- [x] **IA pass:** map every existing route (grep the route tree; today's 12
   top-level entries + settings/detail pages) into ~6 groups — proposal:
   **Trade Desk** (dashboard · ideas · portfolio · watchlist) · **Pipeline**
   (journey board · command center · validation · autonomy) · **Research**
   (research · strategy hub · mission control · lab) · **Insight**
   (performance · shadow) · **Terminal** · **Operate** (admin · settings).
   Nothing orphaned. **DoD:** route-map doc lists old → new for every page; a
-  crawler check finds no dead links.
-- [ ] **Nav implementation:** grouped nav with active states, old URLs still
+  crawler check finds no dead links. — `docs/nav-route-map.md` (6 groups,
+  old→new, drill-in reasons). Command Center/Validation/Research/Mission
+  Control are drill-in-only (dynamic routes, no index) → reached from cards
+  & ⌘K, not top-level. Crawler `test_nav_routes.py` (3 tests) asserts every
+  nav+palette href resolves and no group is empty.
+- [x] **Nav implementation:** grouped nav with active states, old URLs still
   landing somewhere sensible (redirects), frost-glass tokens. **DoD:** every
-  pre-existing bookmark resolves; both dedupe-flag states render sane nav.
-- [ ] **Command palette (⌘K):** fuzzy jump to any instrument, signal, report,
+  pre-existing bookmark resolves; both dedupe-flag states render sane nav. —
+  `nav.tsx`: 6 groups, multi-item groups are `glass` dropdowns, single-item
+  groups (Pipeline→Autonomy, Terminal) are direct links; active-state
+  highlight via `usePathname`; admin/flag gating per item. No path changed →
+  all bookmarks resolve, no redirects needed. Browser-verified both flag
+  states: OFF → Insight = {Performance, Shadow}; ON → {…, Markets}.
+- [x] **Command palette (⌘K):** fuzzy jump to any instrument, signal, report,
   or page; alias-aware ("gold" → XAUUSD); recent items. **DoD:** "gold h4"
-  reaches the XAUUSD-H4 launch in one action; palette reaches all groups.
+  reaches the XAUUSD-H4 launch in one action; palette reaches all groups. —
+  `components/CommandPalette.tsx`: ⌘K/Ctrl-K toggle, fuzzy page jump (all 6
+  groups), alias table (gold→XAUUSD, oil→WTICOUSD, btc→BTCUSD…), timeframe
+  parse (h4→4h), launch-in-one-action + open-research, localStorage recents,
+  arrow/enter keyboard nav. Browser-proven end-to-end: "gold h4" → launched
+  XAUUSD/4h/metal analysis, ran to completion.
 
 ## Phase PS-D — Deep filterability (TradingView-grade, shared engine) `[parallel-ok]`
 
