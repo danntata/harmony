@@ -724,13 +724,18 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
   password + bad MFA count; mfa_required does not). `test_login_ratelimit_flow.py`:
   rapid bad → 429 + Retry-After, correct pw refused while locked, recovers
   after clear, scoped per-account (a bystander on the same IP is unaffected).
-- [ ] **Event retention/compaction (improvement #5):** `agent.reasoning`
+- [x] **Event retention/compaction (improvement #5):** `agent.reasoning`
   deltas dominate DB growth (already a third of the DB in dev; 10-50× under
   real LLM output). A purge-cron job drops reasoning deltas older than
   RETENTION_DAYS, keeping `agent.completed` summaries + `decision.final` so
   replay and reports stay intact. **DoD:** old reasoning rows are collected;
   a compacted analysis still renders its report and a coherent (summary-level)
-  replay.
+  replay. — `harmony_core/retention.py::compact_reasoning` (drops only
+  `agent.reasoning` older than COMPACT_REASONING_DAYS, default 30, global
+  growth control distinct from GDPR purge); worker cron
+  `compact_reasoning_events` nightly 03:30 UTC across all tenants.
+  `test_retention_flow.py`: 3 old deltas dropped, summaries + decision.final +
+  lifecycle + recent delta + persisted Report all survive; no-op when disabled.
 - [ ] **Per-suite test tenants (improvement #8):** promote from standing
   backlog — every integration suite provisions its own tenant so the shared-
   tenant cron interference (the documented "flaky" class) disappears. **DoD:**

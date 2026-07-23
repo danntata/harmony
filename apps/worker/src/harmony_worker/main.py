@@ -856,6 +856,26 @@ async def purge_retained_data(ctx) -> None:
             )
 
 
+async def compact_reasoning_events(ctx) -> None:
+    """PS-F: nightly growth control — drop agent.reasoning deltas older than
+    COMPACT_REASONING_DAYS across every tenant, keeping agent.completed
+    summaries + decision.final so reports and a summary-level replay survive."""
+    from harmony_core.models import Tenant
+    from harmony_core.retention import compact_reasoning
+
+    days = int(os.environ.get("COMPACT_REASONING_DAYS", "30"))
+    if days <= 0:
+        return
+    async with ctx["db"]() as session:
+        tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()
+    total = 0
+    for tenant_id in tenant_ids:
+        async with _tenant_session(ctx, tenant_id) as session:
+            total += await compact_reasoning(session, days)
+            await session.commit()
+    log.info("reasoning compaction: dropped %d agent.reasoning deltas (> %dd)", total, days)
+
+
 async def reap_stuck_analyses(ctx) -> None:
     """Analyses stuck 'running' after a worker crash get failed cleanly.
     (Real checkpoint resume replaces this for the real engine — Phase 1.)"""
@@ -974,7 +994,7 @@ class WorkerSettings:
         run_analysis, evaluate_all_signals, send_daily_digest,
         backfill_alpha, run_backtest, reap_stuck_analyses, purge_retained_data,
         run_scheduled_analyses, evaluate_paper_trading, notify_execution,
-        maybe_auto_execute,
+        maybe_auto_execute, compact_reasoning_events,
     ]
     cron_jobs = [
         # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe
@@ -987,6 +1007,8 @@ class WorkerSettings:
         cron(backfill_alpha, hour=22, minute=0, second=0),
         # nightly retention purge (tenants opting in)
         cron(purge_retained_data, hour=3, minute=0, second=0),
+        # nightly reasoning-delta compaction (global growth control, PS-F)
+        cron(compact_reasoning_events, hour=3, minute=30, second=0),
         # stuck-run reaper until checkpoint resume lands (Phase 1)
         cron(reap_stuck_analyses, minute={5, 35}, second=0),
         # candle-close scheduler: a minute past each quarter hour (FX-B)
