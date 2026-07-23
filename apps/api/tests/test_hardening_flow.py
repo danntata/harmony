@@ -121,7 +121,10 @@ def test_web_csp_headers_and_disclaimer():
     for path in ("/", "/legal"):
         _, raw, headers = _req("GET", path, base=WEB)
         assert "content-security-policy" in headers, f"CSP missing on {path}"
-        assert "frame-ancestors 'none'" in headers["content-security-policy"]
+        # PS-E: same-origin framing is allowed (Journey drawer embeds our own
+        # surfaces); cross-origin clickjacking stays blocked.
+        assert "frame-ancestors 'self'" in headers["content-security-policy"]
+        assert "'none'" not in headers["content-security-policy"].split("frame-ancestors")[1][:12]
         assert b"does not provide investment advice" in raw, f"disclaimer missing on {path}"
     _, raw, _ = _req("GET", "/legal", base=WEB)
     assert b"not a registered investment adviser" in raw

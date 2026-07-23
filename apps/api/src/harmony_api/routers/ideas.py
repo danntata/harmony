@@ -6,7 +6,7 @@ from sqlalchemy import and_, select
 from harmony_core.filters import CRITERIA, build_signal_filters
 from harmony_core.models import OperatorNote, Signal, SignalValidation
 
-from ..deps import TenantSession
+from ..deps import Auth, TenantSession
 
 router = APIRouter(tags=["ideas"])
 
@@ -71,9 +71,10 @@ def _serialize(s: Signal) -> dict:
 
 
 @router.get("/ideas/criteria")
-async def ideas_criteria():
+async def ideas_criteria(auth: Auth):
     """PS-D: the shared filter grammar, so the web filter-bar and the API agree
-    on field names and control types (single source of truth)."""
+    on field names and control types (single source of truth). Auth-gated (the
+    web fetches it authenticated) — app metadata, not a public surface."""
     return {"criteria": CRITERIA}
 
 
