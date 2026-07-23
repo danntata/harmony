@@ -66,6 +66,8 @@ class TenantSettings(Base):
     # CSS-variable map consumed verbatim by the web root layout (docs/04 §4.4),
     # e.g. {"--steel": "#4A6B8A", "--gold": "#B08A3E"}
     theme_tokens: Mapped[dict] = mapped_column(JSONB, default=dict)
+    # PS-B: runtime feature flags (dedupe retirement). Absent name = default.
+    feature_flags: Mapped[dict] = mapped_column(JSONB, default=dict)
     retention_days: Mapped[int | None] = mapped_column(Integer, default=None)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow

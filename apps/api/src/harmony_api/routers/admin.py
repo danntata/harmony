@@ -514,6 +514,41 @@ async def validation_stats(request: Request, auth: Auth, session: TenantSession)
     }
 
 
+class FlagIn(BaseModel):
+    flag: str = Field(min_length=1, max_length=40)
+    enabled: bool
+
+
+@router.get("/flags")
+async def get_flags(auth: Auth, session: TenantSession):
+    from harmony_core.flags import FLAG_DEFAULTS, effective
+    from harmony_core.models import TenantSettings
+
+    settings = await session.get(TenantSettings, auth.tenant_id)
+    stored = settings.feature_flags if settings else {}
+    return {"flags": effective(stored), "defaults": FLAG_DEFAULTS}
+
+
+@router.put("/flags")
+async def set_flag(body: FlagIn, auth: Auth, session: TenantSession):
+    """Flip a runtime feature flag (PS-B dedupe). No deploy needed — the web
+    shell reads flags from /public/theme on the next load."""
+    from harmony_core.flags import FLAG_DEFAULTS
+    from harmony_core.models import TenantSettings
+
+    if body.flag not in FLAG_DEFAULTS:
+        raise HTTPException(422, f"unknown flag '{body.flag}'")
+    settings = await session.get(TenantSettings, auth.tenant_id)
+    if settings is None:
+        raise HTTPException(404, "tenant settings not found")
+    flags = dict(settings.feature_flags or {})
+    flags[body.flag] = body.enabled
+    settings.feature_flags = flags
+    await _audit(session, auth, "feature_flag.set",
+                {"flag": body.flag, "enabled": body.enabled})
+    return {"flag": body.flag, "enabled": body.enabled}
+
+
 @router.get("/services")
 async def service_health(auth: Auth):
     """Sidecar health row for the operator dashboard (FIN-A resource

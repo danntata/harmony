@@ -286,6 +286,45 @@ function IntegrationsTab({ onSaved }: { onSaved: () => void }) {
 
 // ── Branding ──────────────────────────────────────────────────────────
 
+const FLAG_LABELS: Record<string, string> = {
+  markets: "Markets overview page (retired to the Terminal by default)",
+};
+
+function FeatureFlags() {
+  const [flags, setFlags] = useState<Record<string, boolean> | null>(null);
+  useEffect(() => {
+    authFetch("/v1/admin/flags").then((r) => r.json())
+      .then((d) => setFlags(d.flags)).catch(() => {});
+  }, []);
+  async function toggle(flag: string, enabled: boolean) {
+    await authFetch("/v1/admin/flags", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ flag, enabled }),
+    });
+    setFlags((s) => ({ ...(s ?? {}), [flag]: enabled }));
+  }
+  if (!flags) return null;
+  return (
+    <div className="mt-4 flex flex-col gap-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
+      <h3 className="text-sm font-semibold">Surfaces</h3>
+      <p className="text-[11px]" style={{ color: "var(--ink-3)" }}>
+        Retired surfaces are hidden but not deleted — flip a flag to restore one
+        instantly (reload the app to see the nav change).
+      </p>
+      {Object.entries(flags).map(([flag, enabled]) => (
+        <label key={flag} className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={enabled}
+                 onChange={(e) => toggle(flag, e.target.checked)} />
+          <span>{FLAG_LABELS[flag] ?? flag}</span>
+          <span className="font-mono text-[10px]" style={{ color: enabled ? "var(--gain)" : "var(--ink-3)" }}>
+            {enabled ? "enabled" : "retired"}
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
 function BrandingTab({ onSaved }: { onSaved: () => void }) {
   const [brand, setBrand] = useState("");
   const [steel, setSteel] = useState("#4a6b8a");
@@ -350,6 +389,7 @@ function BrandingTab({ onSaved }: { onSaved: () => void }) {
       <button type="button" onClick={save} className={`${btnCls} self-start`} style={btnStyle}>
         Save branding
       </button>
+      <FeatureFlags />
     </Section>
   );
 }

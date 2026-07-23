@@ -50,7 +50,7 @@ usage no longer gates anything). One line in the registry's required-set.
 
 ## ✅ Sign-off
 
-- [ ] **Dan reviews and approves** this table (or edits the decisions) before
-      PS-B's flag-retirement task flips anything. Only `/markets` retire +
-      dashboard slim are proposed; say the word (or amend) and I implement the
-      flags, both flag-states smoke-tested.
+- [x] **Dan reviewed and approved** this table (2026-07-22, "table is
+      approved"). Only `/markets` retire + dashboard slim were proposed;
+      implemented behind the `markets` runtime flag, both flag-states
+      smoke-tested (`apps/api/tests/test_flags_flow.py`).

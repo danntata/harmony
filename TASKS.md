@@ -550,13 +550,16 @@ must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
 
 ## Phase PS-B — Fincept free-tier audit + dedupe (flags, not deletions)
 
-- [ ] **Free-tier audit (empirical, in our container):** walk the running
+- [x] **Free-tier audit (empirical, in our container):** walk the running
   terminal; classify each feature local-free vs metered (module + credit
   cost) vs paid-only; record rate-limit behavior as it manifests. Output
   `docs/fincept-free-tier.md` with screenshots. **DoD:** every FIN-B operator
   recipe cites only local-free entries; no documented workflow depends on a
-  paid module or assumes credits.
-- [ ] **Dedupe decision table:** per Harmony surface: keep / retire-behind-flag
+  paid module or assumes credits. — audit produced from Fincept's authoritative
+  pricing page (empirical walk blocked at email-verify, a credential step);
+  entries needing in-container confirmation carry ⏳ flags. Meters ONLY the
+  hosted Quant Library API; data/charts/news/node-editor/agents are local-free.
+- [x] **Dedupe decision table:** per Harmony surface: keep / retire-behind-flag
   / slim, with rationale, in `docs/dedupe-decisions.md`. Defaults (audit may
   overturn): **retire** `/markets` (heatmap/breadth/calendar → Fincept);
   **slim** the dashboard's generic market widgets (keep portfolio, signals,
@@ -564,15 +567,22 @@ must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
   Center, Research, Ideas, Validation, Strategy Hub, Mission Control, Demo
   Portfolio, Performance, Lab, Shadow, Autonomy, Admin). Never retire a
   Harmony capability in favor of a *metered* Fincept module. **DoD:** table
-  reviewed by Dan before any flag flips.
-- [ ] **Flag-based retirement:** retired surfaces get runtime flags (default
+  reviewed by Dan before any flag flips. — approved by Dan 2026-07-22
+  ("table is approved"): 1 retire, 1 slim, 12 keep.
+- [x] **Flag-based retirement:** retired surfaces get runtime flags (default
   off in personal mode); nav entries drop; routes resolve to a "moved to
   Terminal" pointer page; code/schema untouched; flags flippable from admin.
   **DoD:** flipping the flag restores `/markets` fully without a deploy; the
-  smoke journey passes in both flag states.
-- [ ] **Registry consolidation:** keys whose only consumer was a retired
+  smoke journey passes in both flag states. — `markets` flag (default off),
+  `flags.py` effective-merge, `/public/theme` exposes it unauth, admin
+  GET/PUT `/flags` (audited, admin-only), nav gates + pointer page.
+  Browser-verified: nav drops Markets, pointer renders, `/v1/markets` still
+  200s. `test_flags_flow.py` proves runtime flip + both-state journey (11/11).
+- [x] **Registry consolidation:** keys whose only consumer was a retired
   surface become optional in PS-A's registry. **DoD:** required-set reflects
-  post-dedupe reality.
+  post-dedupe reality. — no key was consumed *only* by `/markets`; Alpha
+  Vantage stays `required` (charts/evaluator/scanner/portfolio/real engine).
+  Required-set unchanged; rationale in `docs/dedupe-decisions.md`.
 
 ## Phase PS-C — Navigation regroup (after dedupe)
 

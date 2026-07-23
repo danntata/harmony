@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Disclaimer from "../../components/Disclaimer";
 import SessionClock from "../../components/SessionClock";
 import { authFetch, getToken } from "../../lib/auth";
+import { useFlags } from "../../lib/flags";
 
 type Snapshot = { ticker: string; sector?: string; price: number | null; day_pct?: number; week_pct?: number };
 type Markets = {
@@ -29,12 +30,34 @@ function heat(v: number | undefined): string {
 
 export default function MarketsPage() {
   const router = useRouter();
+  const flags = useFlags();
   const [data, setData] = useState<Markets | null>(null);
 
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
+    if (flags && !flags.markets) return; // retired — don't fetch
     authFetch("/v1/markets").then((r) => r.json()).then(setData).catch(() => {});
-  }, [router]);
+  }, [router, flags]);
+
+  // PS-B: retired behind a flag — market overview lives in the Terminal tab
+  // (Fincept's free data/charts/news). Code stays; this is the pointer.
+  if (flags && !flags.markets) {
+    return (
+      <div className="glass flex flex-col items-center gap-3 p-10 text-center">
+        <p className="font-display text-xl">Market overview moved to the Terminal</p>
+        <p className="max-w-md text-sm" style={{ color: "var(--ink-2)" }}>
+          Sector heatmaps, breadth, the economic calendar, and news now live in
+          the operator <b>Terminal</b> (Fincept), which does them richer and for
+          free. Harmony stays focused on the analysis → validation → execution
+          pipeline.
+        </p>
+        <a href="/terminal" className="rounded-xl px-4 py-1.5 text-sm font-semibold"
+           style={{ background: "var(--steel)", color: "var(--ground)" }}>
+          Open the Terminal →
+        </a>
+      </div>
+    );
+  }
 
   if (!data) return <p style={{ color: "var(--ink-3)" }}>Loading markets…</p>;
 

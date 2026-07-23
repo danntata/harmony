@@ -7,11 +7,14 @@ from harmony_core.models import DEFAULT_TENANT_ID, Tenant, TenantSettings
 
 router = APIRouter(prefix="/public", tags=["public"])
 
+from harmony_core.flags import effective as effective_flags
+
 FALLBACK = {
     "brand_name": "Harmony Capital",
     "theme_tokens": {},
     "logo_light_url": None,
     "logo_dark_url": None,
+    "feature_flags": effective_flags({}),
 }
 
 
@@ -42,4 +45,5 @@ async def theme(request: Request, host: str | None = None):
         "theme_tokens": settings.theme_tokens,
         "logo_light_url": settings.logo_light_url,
         "logo_dark_url": settings.logo_dark_url,
+        "feature_flags": effective_flags(settings.feature_flags),
     }

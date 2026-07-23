@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { authFetch, clearToken, getToken } from "../lib/auth";
+import { useFlags } from "../lib/flags";
 
 export default function AuthNav() {
+  const flags = useFlags();
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [halted, setHalted] = useState(false);
@@ -58,9 +60,11 @@ export default function AuthNav() {
           <a href="/portfolio" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Portfolio
           </a>
-          <a href="/markets" className="hover:underline" style={{ color: "var(--ink-2)" }}>
-            Markets
-          </a>
+          {flags?.markets && (
+            <a href="/markets" className="hover:underline" style={{ color: "var(--ink-2)" }}>
+              Markets
+            </a>
+          )}
           <a href="/performance" className="hover:underline" style={{ color: "var(--ink-2)" }}>
             Performance
           </a>
