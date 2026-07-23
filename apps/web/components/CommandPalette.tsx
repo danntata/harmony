@@ -22,6 +22,7 @@ const PAGES: PageDest[] = [
   { label: "Ideas", href: "/ideas", group: "Trade Desk" },
   { label: "Portfolio", href: "/portfolio", group: "Trade Desk" },
   { label: "Watchlist", href: "/watchlist", group: "Trade Desk" },
+  { label: "Journey", href: "/journey", group: "Pipeline" },
   { label: "Autonomy", href: "/autonomy", group: "Pipeline" },
   { label: "Strategy Hub", href: "/strategy-hub", group: "Research" },
   { label: "Lab", href: "/lab", group: "Research" },

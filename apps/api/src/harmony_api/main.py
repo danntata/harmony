@@ -19,6 +19,7 @@ from .routers import (
     execution,
     ideas,
     integrations,
+    journey,
     lab,
     markets,
     notifications,
@@ -95,6 +96,7 @@ app.include_router(dashboard.router, prefix="/v1")
 app.include_router(admin.router, prefix="/v1")
 app.include_router(ideas.router, prefix="/v1")
 app.include_router(presets.router, prefix="/v1")
+app.include_router(journey.router, prefix="/v1")
 app.include_router(performance.router, prefix="/v1")
 app.include_router(markets.router, prefix="/v1")
 app.include_router(lab.router, prefix="/v1")

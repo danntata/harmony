@@ -23,7 +23,10 @@ const GROUPS: NavGroup[] = [
   },
   {
     label: "Pipeline",
-    items: [{ label: "Autonomy", href: "/autonomy" }],
+    items: [
+      { label: "Journey", href: "/journey" },
+      { label: "Autonomy", href: "/autonomy" },
+    ],
   },
   {
     label: "Research",

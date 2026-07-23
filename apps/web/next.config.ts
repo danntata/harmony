@@ -11,7 +11,9 @@ const csp = [
   `connect-src 'self' ${API}`,
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  "frame-ancestors 'none'",
+  // same-origin only: the Signal Journey board (PS-E) embeds our own surfaces
+  // in a drawer; cross-origin framing (clickjacking) stays blocked.
+  "frame-ancestors 'self'",
   "base-uri 'self'",
   "form-action 'self'",
 ].join("; ");
@@ -24,7 +26,7 @@ const nextConfig: NextConfig = {
         headers: [
           { key: "Content-Security-Policy", value: csp },
           { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
             key: "Permissions-Policy",

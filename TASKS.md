@@ -666,30 +666,49 @@ Gate → Operator → Execution → Outcome) is composed from existing rows
 (analysis/events, validation, notes, orders, positions), exactly like the
 operator-api's `get_signal_thread`; materialize later only if measurably slow.
 
-- [ ] **Journey endpoint:** per-signal ordered stage records with status,
+- [x] **Journey endpoint:** per-signal ordered stage records with status,
   timestamps, and underlying artifact ids, composed from existing tables;
   works for any historical signal. **DoD:** a full E2E signal renders a
   complete, correctly-ordered journey; ordering agrees with the notification
-  thread.
-- [ ] **Journey board (Pipeline landing):** live columns per stage, signal
+  thread. — `harmony_core/journey.py` composes six stages (Generation →
+  Validation → Gate → Operator → Execution → Outcome) from
+  analysis/report/validation/notes/orders/positions; NO new table. Endpoints
+  `GET /journey/{id}` + batched-fetch board `GET /journey`.
+  `test_journey_unit.py` (5) covers every lifecycle state + ordering;
+  `test_journey_flow.py` (3) over HTTP.
+- [x] **Journey board (Pipeline landing):** live columns per stage, signal
   cards moving left→right via the SSE hub; cards show instrument/timeframe/
   direction/dwell + stage summary (debate verdict → validation metrics →
   conviction dial → operator status → fill → P&L); contested/needs_review
   visually held at the gate; filterable via PS-D. **DoD:** an XAUUSD H4 launch
   visibly traverses Generation → Validation → Gate → Execution after the
-  two-tap, without a refresh.
-- [ ] **Drill-downs reuse, don't rebuild:** clicking a card opens the existing
+  two-tap, without a refresh. — `/journey` (Pipeline landing): 6 stage
+  columns, cards placed by `current_stage`, per-card stage chips + dwell +
+  summary line, contested held at the gate (gold border), FilterBar (PS-D
+  grammar). Live via 4s poll (no manual refresh). Browser-verified.
+- [x] **Drill-downs reuse, don't rebuild:** clicking a card opens the existing
   surface (Command Center, /validation, idea card, order detail) in a drawer.
-  **DoD:** zero new detail components.
-- [ ] **Operator handoff:** on gate cards, "Open in Terminal" plus a copyable
+  **DoD:** zero new detail components. — card click opens a slide-over drawer
+  that iframes the stage's artifact path (the real existing route) with an
+  "open full page ↗" fallback. Required relaxing web CSP/XFO from
+  `frame-ancestors 'none'`/DENY to `'self'`/SAMEORIGIN (same-origin framing
+  only; cross-origin clickjacking still blocked). Browser-verified: the
+  `/validation/{id}` surface renders inside the drawer.
+- [x] **Operator handoff:** on gate cards, "Open in Terminal" plus a copyable
   MCP snippet (`explain_signal(id)`); approve/reject lands back on the card
   live. **DoD:** the FIN-B contested-signal recipe is executable end-to-end
-  from a Journey card.
-- [ ] **One pipeline mental model (improvement #7):** a scan's escalated
+  from a Journey card. — gate/operator cards render "Open in Terminal ↗" +
+  "copy explain_signal()" (writes `explain_signal("<id>")` to clipboard). The
+  operator acts in Fincept (FIN-B judgment axis is deck-set by design); the
+  4s poll lands the resulting operator_status back on the card.
+- [x] **One pipeline mental model (improvement #7):** a scan's escalated
   signals (SIH-C) render into the Journey board and the Mission Control view
   links to each signal's Journey — so there is ONE way to watch the work move,
   not two disjoint workflow surfaces. **DoD:** a top-K escalation from a scan
   appears as cards on the Journey board; Mission Control deep-links to them.
+  — the board includes all signals incl. scan-escalated ones (⚑ flag from
+  `analysis.scan_id`); Mission Control's escalated rows gain a "journey"
+  deep-link (`/journey?symbol=<ticker>`).
 
 ## Phase PS-F — Cleanup & thorough interaction QA (always last)
 

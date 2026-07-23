@@ -192,6 +192,10 @@ export default function MissionControlPage() {
                         {e.signal_id && (
                           <a href={`/validation/${e.signal_id}`} className="underline" style={{ color: "var(--steel)" }}>verdict</a>
                         )}
+                        {/* PS-E: one workflow — jump to this signal's Journey */}
+                        {e.signal_id && (
+                          <a href={`/journey?symbol=${m.ticker}`} className="underline" style={{ color: "var(--steel)" }}>journey</a>
+                        )}
                       </>
                     )}
                   </span>
