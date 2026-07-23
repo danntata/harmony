@@ -31,7 +31,12 @@ module (see `docs/fincept-free-tier.md` — the inversion rule).
 ## Net effect on the nav (feeds PS-C)
 
 - **1 retire** (`/markets`) → a nav entry disappears, a route becomes a pointer.
-- **1 slim** (dashboard) → same page, fewer generic widgets.
+- **1 slim** (dashboard) → **no-op on inspection.** The current dashboard
+  (`apps/web/app/page.tsx`) renders only pipeline-native tiles — portfolio
+  value, day P&L, since-first-snapshot, Sharpe, performance sparkline,
+  allocation donut, concentration + AI-divergence alerts, active analyses.
+  It has no indices strip, sector heatmap, or fear/greed widget, so there is
+  nothing generic to trim. The slim decision is already satisfied.
 - **12 keep** — every pipeline-native surface stays.
 
 This is intentionally conservative: the leanness in PS-C comes mostly from
