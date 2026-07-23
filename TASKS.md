@@ -503,20 +503,22 @@ must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
 
 ## Phase PS-A — Integrations & Key Registry (every key, one admin surface)
 
-- [ ] **Dependency audit (do first):** trace every external-credential read in
+> **PS-A status (2026-07-22):** 6/7 done — registry backbone, admin Integrations page, resolver hot-reload (proven in the worker), degradation matrix, wizard, `make real-smoke`, docs/integrations.md. Vendor budget guard `[~]`: fallback + source-labeling + plan-limit cards exist; simulated-429 test + prominent report label fold into PS-B. Committed 115c2cb.
+
+- [x] **Dependency audit (do first):** trace every external-credential read in
   the codebase (env + TenantProviderKey + ExecutionConfig + Fincept-volume)
   and write `docs/integrations.md`: each entry with purpose, consumers (which
   agent/tool/feature), required / conditional / optional, signup URL. Seed
   from the verified list above. **DoD:** every credential read in code appears
   in the doc; nothing in the doc lacks a real consumer.
-- [ ] **Registry backbone:** `integrations` table (slug, category, env_var,
+- [x] **Registry backbone:** `integrations` table (slug, category, env_var,
   required_level, signup_url, consumers JSONB, encrypted value, verified_at)
   seeded from a config catalog; AES-GCM at rest (reuse existing encryption);
   env vars stay as bootstrap fallback, DB wins; redis-published invalidation
   for hot-reload, restart-required entries flagged honestly. **DoD:** a key
   saved in the UI takes effect on the next analysis without a restart (for
   hot-reloadable entries).
-- [ ] **Admin "Integrations" page:** category-grouped cards — one-sentence
+- [x] **Admin "Integrations" page:** category-grouped cards — one-sentence
   purpose, consumer chips (e.g. Twelve Data → FX/metal price path · charts),
   signup link, masked input, save, and **Test** (cheapest real verification
   call per provider, sets verified_at or a specific error). VAPID and internal
@@ -524,21 +526,21 @@ must hold) · PS-D `[parallel-ok]` · PS-E after PS-C · PS-F always last.
   informational "managed in-terminal" cards so this page is the single
   checklist. **DoD:** a fresh deploy reaches fully-keyed from this one page,
   top to bottom, without editing `.env` beyond bootstrap secrets.
-- [ ] **Degradation matrix, enforced:** each missing required key produces a
+- [x] **Degradation matrix, enforced:** each missing required key produces a
   specific actionable blocked state at its feature ("Intraday FX needs a
   Twelve Data key — Admin → Integrations"), fallback vendors label the report.
   **DoD:** removing the Twelve Data key blocks an M15 EURUSD launch with that
   message while a D1 equity run is untouched.
-- [ ] **Setup wizard hook:** first-boot dashboard checklist ("N of M required
+- [x] **Setup wizard hook:** first-boot dashboard checklist ("N of M required
   integrations configured") linking to the page, dismissible once green.
   **DoD:** reflects live registry status.
-- [ ] **Vendor budget guard (improvement #6):** record each provider's plan
+- [~] **Vendor budget guard (improvement #6):** record each provider's plan
   limits on its registry card (e.g. Twelve Data free ≈ 8 req/min); the
   evaluator + scanner treat provider 429s as first-class — cache-first,
   skip-not-fail, label the report "fallback/indicative data". **DoD:** a
   simulated Twelve Data 429 degrades a scan to labelled fallback instead of a
   5xx, and the card shows the plan limit.
-- [ ] **`make real-smoke` — first-credits ritual (improvement #4):** one
+- [x] **`make real-smoke` — first-credits ritual (improvement #4):** one
   command runs exactly one real analysis + one real validation + one real
   strategy extraction against live keys, asserts the parser/`run_card`/spec
   contracts, and prints measured cost. The day credits are added, surprises
