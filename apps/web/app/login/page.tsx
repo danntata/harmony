@@ -4,6 +4,9 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { API, setToken } from "../../lib/auth";
 
+/* The first thing anyone sees. Renders outside the shell (it is in
+   BARE_ROUTES) — navigation you cannot use yet is a dead end. */
+
 export default function AuthPage() {
   const router = useRouter();
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -34,83 +37,118 @@ export default function AuthPage() {
         setBusy(false);
         return;
       }
-      if (!res.ok) throw new Error(body.detail ?? `${mode} failed`);
+      // The login endpoint is rate-limited; say so plainly rather than
+      // showing a bare status code.
+      if (res.status === 429) {
+        const retry = res.headers.get("Retry-After");
+        throw new Error(
+          `Too many attempts. Try again${retry ? ` in ${retry}s` : " shortly"}.`,
+        );
+      }
+      if (!res.ok) throw new Error(body.detail ?? "That did not work.");
       setToken(body.access_token);
       router.push("/");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "request failed");
+      setError(err instanceof Error ? err.message : "Request failed");
       setBusy(false);
     }
   }
 
   return (
-    <div className="mx-auto max-w-sm">
-      <div className="glass p-8">
-        <h1 className="font-display text-2xl mb-1">
+    <div style={{ maxWidth: "26rem", margin: "var(--sp-16) auto 0" }}>
+      <div className="row gap-3 mb-6" style={{ alignItems: "center" }}>
+        <span className="rail__mark" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 3 18 12 12 21 6 12Z" />
+          </svg>
+        </span>
+        <span className="rail__name">Harmony Capital</span>
+      </div>
+
+      <section className="card card--raised">
+        <p className="label label--accent">
+          {mode === "login" ? "Welcome back" : "Get started"}
+        </p>
+        <h1 className="page-head__title mt-1">
           {mode === "login" ? "Sign in" : "Create your account"}
         </h1>
-        <p className="text-sm mb-6" style={{ color: "var(--ink-2)" }}>
+        <p className="t-sm muted mt-2">
           {mode === "login"
             ? "Your research desk is waiting."
-            : "Hire your digital research desk."}
+            : "Five agent teams, an independent quant desk, and a gate before anything moves."}
         </p>
-        <form onSubmit={submit} className="flex flex-col gap-3">
-          <input
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="Email"
-            className="glass px-4 py-2 outline-none focus:ring-2"
-            aria-label="Email"
-          />
-          <input
-            type="password"
-            required
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password (min 8 characters)"
-            className="glass px-4 py-2 outline-none focus:ring-2"
-            aria-label="Password"
-          />
-          {needsMfa && (
-            <input
-              inputMode="numeric"
-              pattern="[0-9]{6}"
-              required
-              value={mfaCode}
-              onChange={(e) => setMfaCode(e.target.value)}
-              placeholder="6-digit authenticator code"
-              className="glass px-4 py-2 font-mono outline-none focus:ring-2"
-              aria-label="MFA code"
-            />
-          )}
-          <button
-            type="submit"
-            disabled={busy}
-            className="mt-2 rounded-xl px-5 py-2 font-semibold text-sm disabled:opacity-50"
-            style={{ background: "var(--steel)", color: "var(--ground)" }}
-          >
-            {busy ? "…" : mode === "login" ? "Sign in" : "Create account"}
+
+        <form onSubmit={submit} className="col gap-3 mt-5">
+          <div className="col gap-2">
+            <label className="label" htmlFor="email">Email</label>
+            <div className="field">
+              <input
+                id="email" className="field__input" type="email" required
+                autoComplete="email" value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@fund.com"
+              />
+            </div>
+          </div>
+
+          <div className="col gap-2">
+            <label className="label" htmlFor="password">Password</label>
+            <div className="field">
+              <input
+                id="password" className="field__input" type="password" required
+                minLength={8}
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 8 characters"
+              />
+            </div>
+          </div>
+
+          {needsMfa ? (
+            <div className="col gap-2">
+              <label className="label" htmlFor="mfa">Authenticator code</label>
+              <div className="field">
+                <input
+                  id="mfa" className="field__input mono" inputMode="numeric"
+                  pattern="[0-9]{6}" required autoComplete="one-time-code"
+                  value={mfaCode} onChange={(e) => setMfaCode(e.target.value)}
+                  placeholder="000000"
+                />
+              </div>
+              <p className="t-2xs dim">Six digits from your authenticator app.</p>
+            </div>
+          ) : null}
+
+          <button type="submit" className="btn btn--primary btn--block mt-2" disabled={busy}>
+            {busy ? "Working…" : mode === "login" ? "Sign in" : "Create account"}
           </button>
         </form>
-        {error && (
-          <p className="mt-3 text-sm" style={{ color: "var(--loss)" }}>
-            {error}
+
+        {error ? (
+          <p className="t-sm mt-3">
+            <span className="pill pill--loss">Not signed in</span>{" "}
+            <span className="muted">{error}</span>
           </p>
-        )}
+        ) : null}
+
+        <div className="card__divider" />
+
         <button
           type="button"
-          onClick={() => setMode(mode === "login" ? "register" : "login")}
-          className="mt-5 text-sm underline"
-          style={{ color: "var(--steel)" }}
+          className="btn btn--ghost btn--sm"
+          onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(null); }}
         >
           {mode === "login"
             ? "New here? Create an account"
             : "Already have an account? Sign in"}
         </button>
-      </div>
+      </section>
+
+      <p className="t-2xs dim mt-4" style={{ textAlign: "center" }}>
+        Harmony Capital produces research and analysis. It does not provide
+        investment advice. <a href="/legal">Legal &amp; disclosures</a>
+      </p>
     </div>
   );
 }

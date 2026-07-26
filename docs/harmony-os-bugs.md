@@ -27,7 +27,7 @@ regression is visible if it ever returns.
 | # | Where | Issue | Note |
 |---|---|---|---|
 | A | `app/globals.css` | Tenant white-labelling injects legacy token names (`--ground`, `--ink`, `--steel`, `--gold`) that no longer exist. Stored palettes are **inert, not wrong**. | Needs remapping onto Harmony semantic tokens. Tracked in-file. |
-| B | `/validation/[signalId]`, `/mission-control/[scanId]` | **Still Tailwind, so they render unstyled.** Both are drill-ins — and the Journey board's drawer opens `/validation`, so this is visible in normal use. | The last two surfaces to port. Highest-priority remaining item. |
+| B | `/settings/notifications`, `/settings/security`, and the `AlphaZoo` / `DemoPortfolio` / `SessionClock` / `AssetBadge` / `ConvictionDial` components | Still carry Tailwind class names, so they render unstyled. Settings is reachable from the ⌘K palette (aliased under Admin); the components are only used by surfaces already ported, where they appear as unstyled fragments. | Last porting work. Not blocking — no rail entry leads to them. |
 | C | `docs/qa-matrix.md`, `docs/nav-route-map.md` | Describe the retired PS-C nav. | Re-walk and rewrite. |
 | D | `apps/api/tests/*` | Integration suites were not re-run after the front-end rebuild. The API contracts were not changed, but `test_hardening_flow` asserts web CSP/disclaimer text and should be re-run. | Run the full integration suite before deploy. |
 | E | Strategy Studio | The monthly-returns heatmap from the mockup's tearsheet is not built — it needs aggregation over the VT trade log. The conversation, draft spec and save flow are complete. | Follow-up. |

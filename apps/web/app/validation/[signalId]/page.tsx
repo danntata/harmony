@@ -2,21 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import AssetBadge from "../../../components/AssetBadge";
-import ConvictionDial from "../../../components/ConvictionDial";
-import Disclaimer from "../../../components/Disclaimer";
-import { AssetClass, formatPrice, hasPips } from "../../../lib/instruments";
 import { authFetch, getToken } from "../../../lib/auth";
+import { pct, price, relTime } from "../../../lib/format";
+
+/* Validation — the quant desk's independent second opinion on one signal.
+
+   This is the surface the Journey drawer opens, so it has to read well small.
+   The pending state self-refreshes; a failed or unavailable validation says
+   plainly why, because "no number" and "the run failed" are different facts. */
 
 type Validation = {
   signal: {
-    id: string; ticker: string; asset_class?: AssetClass; timeframe: string | null;
+    id: string; ticker: string; asset_class?: string; timeframe?: string;
     direction: string; rating: number; confidence: number | null;
     entry_low: number | null; entry_high: number | null;
     stop_loss: number | null; take_profit: number | null;
-    reasoning: string; created_at: string;
+    reasoning?: string; analysis_id: string;
   };
-  status: "pending" | "validated" | "failed" | "unavailable";
+  status: string;
   attempts: number;
   error: string | null;
   vt_run_id: string | null;
@@ -27,127 +30,52 @@ type Validation = {
     max_drawdown_pct: number | null; mc_confidence: number | null;
     benchmark_excess: number | null;
   };
-  walk_forward: Record<string, unknown> | Array<Record<string, unknown>> | null;
+  walk_forward: Record<string, unknown> | null;
   conviction_score: number | null;
-  conviction_components: {
-    harmony_confidence?: number | null; vt_empirical?: number | null;
-    weights?: { harmony: number; empirical: number };
-  };
+  conviction_components: Record<string, number>;
   formula_version: string | null;
   equity_curve: unknown;
-  trade_log: Array<Record<string, unknown>> | null;
+  trade_log: unknown;
+  created_at: string;
   completed_at: string | null;
 };
 
-/** VT's artifact shapes vary by engine — accept number[] or {…, equity|value|balance}[] */
-function toSeries(curve: unknown): number[] {
-  if (!Array.isArray(curve) || curve.length < 2) return [];
-  if (typeof curve[0] === "number") return curve as number[];
-  if (typeof curve[0] === "object" && curve[0] !== null) {
-    const key = ["equity", "value", "balance", "close"].find(
-      (k) => typeof (curve[0] as Record<string, unknown>)[k] === "number",
-    );
-    if (key) return (curve as Record<string, unknown>[]).map((p) => p[key] as number);
-  }
-  return [];
+function toSeries(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((p) =>
+      typeof p === "number" ? p
+        : p && typeof p === "object" ? Number((p as Record<string, unknown>).equity ?? (p as Record<string, unknown>).value)
+          : NaN,
+    )
+    .filter((n) => Number.isFinite(n));
 }
 
-function Sparkline({ values, height = 120, stroke = "var(--steel)", fillRef }: {
-  values: number[]; height?: number; stroke?: string; fillRef?: number;
-}) {
-  const w = 640;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+function EquityChart({ points }: { points: number[] }) {
+  if (points.length < 2) return null;
+  const min = Math.min(...points);
+  const max = Math.max(...points);
   const span = max - min || 1;
-  const pts = values.map((v, i) =>
-    `${(i / (values.length - 1)) * w},${height - 6 - ((v - min) / span) * (height - 12)}`,
-  );
+  const step = 300 / (points.length - 1);
+  const d = points
+    .map((v, i) => `${i === 0 ? "M" : "L"}${(i * step).toFixed(1)},${(52 - ((v - min) / span) * 44).toFixed(1)}`)
+    .join(" ");
+  const up = points[points.length - 1] >= points[0];
   return (
-    <svg viewBox={`0 0 ${w} ${height}`} className="w-full" preserveAspectRatio="none" aria-hidden>
-      {fillRef != null && (
-        <line
-          x1="0" x2={w}
-          y1={height - 6 - ((fillRef - min) / span) * (height - 12)}
-          y2={height - 6 - ((fillRef - min) / span) * (height - 12)}
-          stroke="var(--border)" strokeDasharray="4 4"
-        />
-      )}
-      <polyline points={pts.join(" ")} fill="none" stroke={stroke} strokeWidth="1.5" />
+    <svg className="chart mt-3" viewBox="0 0 300 60" role="img" aria-label="Backtest equity curve">
+      <path className={`chart__line ${up ? "chart__line--gain" : "chart__line--loss"}`} d={d} fill="none" />
     </svg>
   );
 }
 
-function drawdownSeries(equity: number[]): number[] {
-  let peak = -Infinity;
-  return equity.map((v) => {
-    peak = Math.max(peak, v);
-    return peak > 0 ? ((v - peak) / peak) * 100 : 0;
-  });
-}
-
-function rMultiples(trades: Array<Record<string, unknown>>): number[] {
-  const key = ["r_multiple", "r", "pnl_r"].find((k) => trades.some((t) => typeof t[k] === "number"));
-  if (key) return trades.map((t) => t[key]).filter((v): v is number => typeof v === "number");
-  const pnls = trades.map((t) => t.pnl ?? t.profit ?? t.return_pct).filter((v): v is number => typeof v === "number");
-  return pnls; // fall back to raw P&L units when R isn't reported
-}
-
-function Histogram({ values }: { values: number[] }) {
-  const bins = 15;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min || 1;
-  const counts = new Array(bins).fill(0);
-  values.forEach((v) => counts[Math.min(bins - 1, Math.floor(((v - min) / span) * bins))]++);
-  const peak = Math.max(...counts, 1);
-  return (
-    <div className="flex h-24 items-end gap-0.5" aria-hidden>
-      {counts.map((c, i) => {
-        const mid = min + ((i + 0.5) / bins) * span;
-        return (
-          <div
-            key={i}
-            className="flex-1 rounded-t"
-            style={{
-              height: `${(c / peak) * 100}%`,
-              background: mid >= 0 ? "color-mix(in srgb, var(--gain) 65%, transparent)" : "color-mix(in srgb, var(--loss) 65%, transparent)",
-              minHeight: c > 0 ? 2 : 0,
-            }}
-            title={`${mid.toFixed(2)}: ${c}`}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-function Metric({ label, value, good }: { label: string; value: string; good?: boolean | null }) {
-  return (
-    <div className="glass flex flex-col gap-1 p-4">
-      <span className="text-[10px] uppercase tracking-wider" style={{ color: "var(--ink-3)" }}>{label}</span>
-      <span
-        className="font-mono text-xl"
-        style={{ color: good == null ? "var(--ink-1)" : good ? "var(--gain)" : "var(--loss)" }}
-      >
-        {value}
-      </span>
-    </div>
-  );
-}
-
-const STATE_COPY: Record<string, { title: string; body: string }> = {
-  pending: {
-    title: "Quant desk is running the backtest",
-    body: "The setup's exact levels are being replayed against historical data with Monte Carlo and walk-forward validation. This usually takes a few minutes — the verdict appears here automatically.",
-  },
-  unavailable: {
-    title: "Quant validation unavailable",
-    body: "The validation engine could not complete a backtest for this setup. The AI fund's verdict stands on its own; empirical validation will be retried automatically.",
-  },
-  failed: {
-    title: "Validation failed",
-    body: "The backtest could not be completed for this instrument and timeframe. The AI fund's verdict is unaffected.",
-  },
+const STATUS: Record<string, { tone: string; label: string; blurb: string }> = {
+  validated: { tone: "gain", label: "Validated", blurb: "The setup was backtested on its own history." },
+  complete: { tone: "gain", label: "Complete", blurb: "The quant desk returned a result." },
+  completed: { tone: "gain", label: "Complete", blurb: "The quant desk returned a result." },
+  pending: { tone: "outline", label: "Queued", blurb: "Waiting for the quant desk. This page refreshes itself." },
+  running: { tone: "accent", label: "Running", blurb: "The backtest is in flight." },
+  failed: { tone: "loss", label: "Failed", blurb: "The backtest could not complete." },
+  unavailable: { tone: "warn", label: "Unavailable", blurb: "No backtest was run for this signal." },
 };
 
 export default function ValidationPage() {
@@ -168,188 +96,222 @@ export default function ValidationPage() {
     load();
   }, [load, router]);
 
-  // pending validations refresh themselves
   useEffect(() => {
-    if (v?.status !== "pending") return;
-    const t = setInterval(load, 10000);
+    if (v?.status !== "pending" && v?.status !== "running") return;
+    const t = setInterval(load, 10_000);
     return () => clearInterval(t);
   }, [v?.status, load]);
 
   const equity = useMemo(() => toSeries(v?.equity_curve), [v?.equity_curve]);
-  const dd = useMemo(() => (equity.length ? drawdownSeries(equity) : []), [equity]);
-  const rs = useMemo(() => (v?.trade_log?.length ? rMultiples(v.trade_log) : []), [v?.trade_log]);
 
   if (notFound) {
     return (
-      <div className="glass p-8">
-        <p className="font-display text-xl mb-2">No validation found</p>
-        <p className="text-sm" style={{ color: "var(--ink-2)" }}>
-          This signal has no quant validation (watch-only ideas are not backtested).
-        </p>
-      </div>
+      <section className="card">
+        <div className="empty">
+          <p className="empty__title">No validation for this signal</p>
+          <p className="empty__body">
+            Watch-only signals are never sent to the quant desk — there is no
+            executable setup to backtest.
+          </p>
+          <a className="btn btn--secondary btn--sm mt-4" href="/journey">Back to the pipeline</a>
+        </div>
+      </section>
     );
   }
-  if (!v) return <div className="glass p-8 text-sm" style={{ color: "var(--ink-3)" }}>Loading…</div>;
+
+  if (!v) return <p className="dim">Loading the quant desk’s verdict…</p>;
 
   const s = v.signal;
+  const st = STATUS[v.status] ?? { tone: "neutral", label: v.status, blurb: "" };
   const m = v.metrics;
-  const comp = v.conviction_components ?? {};
-  // components are only stored once a run completes; the AI fund's own
-  // verdict exists from signal creation
-  const harmonyConf = comp.harmony_confidence ?? s.confidence;
-  const wfWindows: Array<Record<string, unknown>> = Array.isArray(v.walk_forward)
-    ? v.walk_forward
-    : v.walk_forward && Array.isArray((v.walk_forward as Record<string, unknown>).windows)
-      ? ((v.walk_forward as Record<string, unknown>).windows as Array<Record<string, unknown>>)
-      : [];
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* header: the two verdicts side by side */}
-      <div className="glass flex flex-wrap items-center gap-4 px-5 py-4">
-        <div className="flex flex-col">
-          <span className="flex items-center gap-2">
-            <a href={`/research/${s.ticker}`} className="font-mono text-xl font-bold hover:underline">{s.ticker}</a>
-            <AssetBadge assetClass={s.asset_class} />
-            {s.timeframe && <span className="font-mono text-xs" style={{ color: "var(--ink-3)" }}>{s.timeframe}</span>}
-            <span className="font-mono text-xs font-bold" style={{ color: s.direction === "buy" ? "var(--gain)" : "var(--loss)" }}>
-              {s.direction.toUpperCase()}
-            </span>
-          </span>
-          <span className="text-xs" style={{ color: "var(--ink-3)" }}>
-            Quant desk validation · {new Date(s.created_at).toLocaleString()}
-          </span>
+    <>
+      <div className="page-head">
+        <div>
+          <p className="label">
+            <a href="/journey">Pipeline</a> · quant desk
+          </p>
+          <h1 className="page-head__title mt-1">
+            {s.ticker}{" "}
+            <span className="t-lg dim">{s.timeframe} · {s.direction}</span>
+          </h1>
+          <p className="page-head__sub">{st.blurb}</p>
         </div>
-        <div className="ml-auto flex items-center gap-6">
-          <div className="flex flex-col items-center">
-            <span className="font-mono text-lg">{harmonyConf != null ? `${Math.round(harmonyConf * 100)}%` : "—"}</span>
-            <span className="text-[9px] uppercase tracking-wider" style={{ color: "var(--ink-3)" }}>AI fund verdict</span>
-          </div>
-          <div className="flex flex-col items-center">
-            <span className="font-mono text-lg">{comp.vt_empirical != null ? `${Math.round(comp.vt_empirical * 100)}%` : "—"}</span>
-            <span className="text-[9px] uppercase tracking-wider" style={{ color: "var(--ink-3)" }}>Quant desk</span>
-          </div>
-          <ConvictionDial score={v.conviction_score} size={64} />
+        <div className="page-head__actions">
+          <span className={`pill pill--${st.tone}`}>{st.label}</span>
+          {v.cache_hit ? <span className="pill pill--neutral">Cached</span> : null}
+          <a className="btn btn--secondary btn--sm" href={`/command-center/${s.analysis_id}`}>
+            The reasoning
+          </a>
         </div>
       </div>
 
-      {v.cache_hit && v.validated_against_at && (
-        <div className="glass px-5 py-2 text-xs" style={{ color: "var(--ink-2)" }}>
-          ♻ Identical setup already validated — showing results from the run of{" "}
-          {new Date(v.validated_against_at).toLocaleString()}.
-        </div>
-      )}
-
-      {v.status !== "validated" ? (
-        <div className="glass p-8">
-          <p className="font-display text-xl mb-2">{STATE_COPY[v.status]?.title ?? v.status}</p>
-          <p className="text-sm max-w-xl" style={{ color: "var(--ink-2)" }}>{STATE_COPY[v.status]?.body}</p>
-          {v.status === "pending" && (
-            <p className="mt-3 text-xs animate-pulse" style={{ color: "var(--steel)" }}>Checking for results…</p>
-          )}
-          {v.status !== "pending" && (
-            <p className="mt-3 font-mono text-xs" style={{ color: "var(--ink-3)" }}>
-              attempts: {v.attempts}{v.error ? ` · ${v.error}` : ""}
+      {/* ---------- Conviction ---------- */}
+      <section className="grid g-12" aria-labelledby="conv-h">
+        <div className="card card--raised card--accent col-5">
+          <p className="label label--accent">Composite conviction</p>
+          <h2 className="sr-only" id="conv-h">Composite conviction</h2>
+          <p className="stat__value stat__value--hero">
+            {v.conviction_score != null ? (v.conviction_score * 10).toFixed(1) : "—"}
+            {v.conviction_score != null ? <span className="stat__sup"> / 10</span> : null}
+          </p>
+          {v.conviction_score != null ? (
+            <div
+              className="meter mt-3"
+              role="meter"
+              aria-valuenow={Math.round(v.conviction_score * 100)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-label="Composite conviction"
+            >
+              <div className="meter__fill" style={{ ["--fill" as string]: v.conviction_score }} />
+            </div>
+          ) : (
+            <p className="t-sm dim mt-2">
+              No score — the quant desk has not returned a usable result.
             </p>
           )}
+
+          {Object.keys(v.conviction_components ?? {}).length ? (
+            <>
+              <div className="card__divider" />
+              <p className="label mb-2">What it is made of</p>
+              <div className="col gap-3">
+                {Object.entries(v.conviction_components).map(([k, val]) => (
+                  <div className="meter-row" key={k}>
+                    <div className="meter-row__head">
+                      <span className="label">{k.replace(/_/g, " ")}</span>
+                      <span className="mono t-sm">{Number(val).toFixed(2)}</span>
+                    </div>
+                    <div
+                      className="meter"
+                      role="meter"
+                      aria-valuenow={Number(val)}
+                      aria-valuemin={0}
+                      aria-valuemax={1}
+                      aria-label={k}
+                    >
+                      <div
+                        className="meter__fill"
+                        style={{ ["--fill" as string]: Math.max(0, Math.min(1, Number(val))) }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {v.formula_version ? (
+                <p className="t-2xs dim mt-3">
+                  Components are stored, so this score stays reproducible after a
+                  formula change (v{v.formula_version}).
+                </p>
+              ) : null}
+            </>
+          ) : null}
         </div>
-      ) : (
-        <>
-          {/* metric tiles */}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-            <Metric label="Win rate" value={m.win_rate != null ? `${(m.win_rate * 100).toFixed(1)}%` : "—"} good={m.win_rate != null ? m.win_rate >= 0.5 : null} />
-            <Metric label="Expectancy" value={m.expectancy != null ? m.expectancy.toFixed(3) : "—"} good={m.expectancy != null ? m.expectancy > 0 : null} />
-            <Metric label="Max drawdown" value={m.max_drawdown_pct != null ? `${Math.abs(m.max_drawdown_pct).toFixed(1)}%` : "—"} good={m.max_drawdown_pct != null ? Math.abs(m.max_drawdown_pct) < 15 : null} />
-            <Metric label="Monte Carlo conf." value={m.mc_confidence != null ? `${(m.mc_confidence * 100).toFixed(0)}%` : "—"} good={m.mc_confidence != null ? m.mc_confidence >= 0.6 : null} />
-            <Metric label="vs benchmark" value={m.benchmark_excess != null ? `${m.benchmark_excess > 0 ? "+" : ""}${m.benchmark_excess.toFixed(2)}` : "—"} good={m.benchmark_excess != null ? m.benchmark_excess > 0 : null} />
+
+        {/* Metrics */}
+        <div className="card col-7">
+          <div className="card__head">
+            <h2 className="card__title">The backtest</h2>
+            {v.validated_against_at ? (
+              <span className="t-2xs dim">against data to {relTime(v.validated_against_at)}</span>
+            ) : null}
           </div>
 
-          {/* equity + drawdown */}
-          {equity.length > 1 && (
-            <div className="glass flex flex-col gap-1 p-5">
-              <h2 className="text-sm font-semibold">Backtested equity curve</h2>
-              <Sparkline values={equity} fillRef={equity[0]} />
-              <h3 className="mt-3 text-xs" style={{ color: "var(--ink-3)" }}>Drawdown profile</h3>
-              <Sparkline values={dd} height={60} stroke="var(--loss)" fillRef={0} />
+          {Object.values(m).every((x) => x == null) ? (
+            <div className="empty">
+              <p className="empty__title">
+                {v.status === "failed" ? "The backtest failed" : "No metrics"}
+              </p>
+              <p className="empty__body">
+                {v.error
+                  ? v.error
+                  : v.status === "unavailable"
+                    ? "This signal was not sent to the quant desk — usually the tenant's daily validation quota."
+                    : "Nothing has been returned yet."}
+              </p>
+              {v.attempts > 1 ? (
+                <p className="t-2xs dim mt-2">{v.attempts} attempts.</p>
+              ) : null}
             </div>
+          ) : (
+            <>
+              <div className="grid g-auto-sm gap-4">
+                <div className="stat">
+                  <p className="label">Win rate</p>
+                  <p className="stat__value stat__value--sm">
+                    {m.win_rate != null ? `${Math.round(m.win_rate * 100)}%` : "—"}
+                  </p>
+                </div>
+                <div className="stat">
+                  <p className="label">Expectancy</p>
+                  <p className={`stat__value stat__value--sm ${(m.expectancy ?? 0) >= 0 ? "gain" : "loss"}`}>
+                    {m.expectancy != null ? m.expectancy.toFixed(2) : "—"}
+                  </p>
+                </div>
+                <div className="stat">
+                  <p className="label">Max drawdown</p>
+                  <p className="stat__value stat__value--sm loss">
+                    {m.max_drawdown_pct != null ? pct(m.max_drawdown_pct) : "—"}
+                  </p>
+                </div>
+                <div className="stat">
+                  <p className="label">Monte-Carlo</p>
+                  <p className="stat__value stat__value--sm">
+                    {m.mc_confidence != null ? `${Math.round(m.mc_confidence * 100)}%` : "—"}
+                  </p>
+                </div>
+                <div className="stat">
+                  <p className="label">Vs benchmark</p>
+                  <p className={`stat__value stat__value--sm ${(m.benchmark_excess ?? 0) >= 0 ? "gain" : "loss"}`}>
+                    {m.benchmark_excess != null ? pct(m.benchmark_excess) : "—"}
+                  </p>
+                </div>
+              </div>
+              {equity.length > 1 ? (
+                <div className="matte">
+                  <EquityChart points={equity} />
+                  <p className="t-2xs dim">Equity curve of this exact setup.</p>
+                </div>
+              ) : null}
+            </>
           )}
+        </div>
+      </section>
 
-          {/* R distribution */}
-          {rs.length > 2 && (
-            <div className="glass flex flex-col gap-2 p-5">
-              <h2 className="text-sm font-semibold">Trade outcome distribution</h2>
-              <Histogram values={rs} />
-              <span className="text-[10px]" style={{ color: "var(--ink-3)" }}>
-                {rs.length} trades · green = positive, red = negative
-              </span>
-            </div>
-          )}
-
-          {/* walk-forward windows */}
-          {wfWindows.length > 0 && (
-            <div className="glass overflow-x-auto p-5">
-              <h2 className="mb-2 text-sm font-semibold">Walk-forward windows</h2>
-              <table className="w-full text-xs">
-                <thead>
-                  <tr style={{ color: "var(--ink-3)" }}>
-                    {Object.keys(wfWindows[0]).slice(0, 6).map((k) => (
-                      <th key={k} className="pb-1 pr-4 text-left font-normal uppercase tracking-wider text-[9px]">{k}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="font-mono">
-                  {wfWindows.map((w, i) => (
-                    <tr key={i} style={{ borderTop: "1px solid var(--border)" }}>
-                      {Object.keys(wfWindows[0]).slice(0, 6).map((k) => (
-                        <td key={k} className="py-1 pr-4">{String(w[k] ?? "—")}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          {/* trade attribution */}
-          {(v.trade_log?.length ?? 0) > 0 && (
-            <div className="glass overflow-x-auto p-5">
-              <h2 className="mb-2 text-sm font-semibold">Trade-level attribution</h2>
-              <table className="w-full text-xs">
-                <thead>
-                  <tr style={{ color: "var(--ink-3)" }}>
-                    {Object.keys(v.trade_log![0]).slice(0, 8).map((k) => (
-                      <th key={k} className="pb-1 pr-4 text-left font-normal uppercase tracking-wider text-[9px]">{k}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="font-mono">
-                  {v.trade_log!.slice(0, 50).map((t, i) => (
-                    <tr key={i} style={{ borderTop: "1px solid var(--border)" }}>
-                      {Object.keys(v.trade_log![0]).slice(0, 8).map((k) => (
-                        <td key={k} className="py-1 pr-4">{String(t[k] ?? "—")}</td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* the setup that was tested */}
-      <div className="glass flex flex-wrap gap-x-6 gap-y-1 p-5 font-mono text-xs" style={{ color: "var(--ink-2)" }}>
-        <span className="w-full text-[10px] uppercase tracking-wider" style={{ color: "var(--ink-3)" }}>Setup under test</span>
-        {s.entry_low != null && s.entry_high != null && (
-          <span>entry {formatPrice(s.asset_class, s.ticker, s.entry_low)}–{formatPrice(s.asset_class, s.ticker, s.entry_high)}</span>
-        )}
-        {s.stop_loss != null && <span>stop {formatPrice(s.asset_class, s.ticker, s.stop_loss)}</span>}
-        {s.take_profit != null && <span>target {formatPrice(s.asset_class, s.ticker, s.take_profit)}</span>}
-        {v.vt_run_id && <span style={{ color: "var(--ink-3)" }}>run {v.vt_run_id}</span>}
-        {v.formula_version && <span style={{ color: "var(--ink-3)" }}>conviction formula {v.formula_version}</span>}
-      </div>
-
-      <Disclaimer leverage={hasPips(s.asset_class)} backtest />
-    </div>
+      {/* ---------- The setup under test ---------- */}
+      <section className="card card--inset" aria-labelledby="setup-h">
+        <div className="card__head">
+          <h2 className="card__title" id="setup-h">The setup under test</h2>
+          <span className="pill pill--neutral">Rating {s.rating}/5</span>
+        </div>
+        <dl className="dl">
+          <div className="dl__row">
+            <dt>Entry</dt>
+            <dd className="num">
+              {price(s.entry_low, s.asset_class)}
+              {s.entry_high != null && s.entry_high !== s.entry_low
+                ? ` – ${price(s.entry_high, s.asset_class)}` : ""}
+            </dd>
+          </div>
+          <div className="dl__row">
+            <dt>Stop</dt>
+            <dd className="num">{price(s.stop_loss, s.asset_class)}</dd>
+          </div>
+          <div className="dl__row">
+            <dt>Target</dt>
+            <dd className="num">{price(s.take_profit, s.asset_class)}</dd>
+          </div>
+          <div className="dl__row">
+            <dt>Model confidence</dt>
+            <dd className="num">
+              {s.confidence != null ? `${Math.round(s.confidence * 100)}%` : "—"}
+            </dd>
+          </div>
+        </dl>
+        {s.reasoning ? <p className="t-sm muted mt-3">{s.reasoning}</p> : null}
+      </section>
+    </>
   );
 }

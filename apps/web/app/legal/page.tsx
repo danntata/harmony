@@ -19,14 +19,14 @@ async function brandName(): Promise<string> {
 export default async function LegalPage() {
   const brand = await brandName();
   return (
-    <article className="glass mx-auto flex max-w-2xl flex-col gap-5 p-8 text-sm leading-relaxed">
-      <h1 className="font-display text-2xl">Legal & disclosures</h1>
+    <article className="card col gap-5" style={{ maxWidth: "44rem", margin: "0 auto" }}>
+      <h1 className="page-head__title">Legal & disclosures</h1>
 
       <section>
-        <h2 className="font-display text-lg font-semibold mb-1">
+        <h2 className="card__title mb-2">
           Research, not investment advice
         </h2>
-        <p style={{ color: "var(--ink-2)" }}>
+        <p className="t-sm muted">
           {brand} is a research and analysis tool. All output — analyses,
           ratings, trade ideas, signals, backtests, and briefs — is produced by
           an AI system for informational purposes only. Nothing on this
@@ -37,10 +37,10 @@ export default async function LegalPage() {
       </section>
 
       <section>
-        <h2 className="font-display text-lg font-semibold mb-1">
+        <h2 className="card__title mb-2">
           No order execution
         </h2>
-        <p style={{ color: "var(--ink-2)" }}>
+        <p className="t-sm muted">
           The platform does not connect to brokerages for order placement and
           cannot execute trades. Any trading decisions you make based on this
           research are yours alone.
@@ -48,8 +48,8 @@ export default async function LegalPage() {
       </section>
 
       <section>
-        <h2 className="font-display text-lg font-semibold mb-1">Risk disclosure</h2>
-        <p style={{ color: "var(--ink-2)" }}>
+        <h2 className="card__title mb-2">Risk disclosure</h2>
+        <p className="t-sm muted">
           Investing involves substantial risk, including possible loss of
           principal. AI-generated research can be wrong, incomplete, or
           outdated. Backtest and simulation results are hypothetical, do not
@@ -60,8 +60,8 @@ export default async function LegalPage() {
       </section>
 
       <section>
-        <h2 className="font-display text-lg font-semibold mb-1">Your data</h2>
-        <p style={{ color: "var(--ink-2)" }}>
+        <h2 className="card__title mb-2">Your data</h2>
+        <p className="t-sm muted">
           You can export all data linked to your account or delete your
           account at any time from Settings → Security. Deleting your account
           removes your personal data; analyses you triggered are retained by
