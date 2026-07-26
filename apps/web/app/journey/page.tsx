@@ -2,26 +2,41 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import FilterBar from "../../components/FilterBar";
+import FilterBar from "../../components/harmony/FilterBar";
 import { authFetch, getToken } from "../../lib/auth";
+import { price, relTime } from "../../lib/format";
 
-// PS-E: the Signal Journey board — one place to watch the work move
-// Generation → Validation → Gate → Operator → Execution → Outcome. Cards live
-// in their current stage and advance on a short poll (no manual refresh).
-// Drill-downs reuse existing surfaces in a drawer (zero new detail components).
+/* Signal Journey — one place to watch the work move
+   Generation → Validation → Gate → Operator → Execution → Outcome.
 
-type Stage = { key: string; label: string; status: string; at: string | null; summary: any; artifact: { kind: string; id: string | null; path: string } };
+   Absorbs the former /ideas surface as a list view: a board and a list are two
+   readings of the same rows, not two features. Cards advance on a short poll.
+
+   The held-at-gate state does NOT use a coloured left border (the craft floor
+   refuses coloured borders above 1px, and hue alone is never a state signal):
+   it is an accented card carrying an explicit "Held" label. */
+
+type Stage = {
+  key: string; label: string; status: string; at: string | null;
+  summary: Record<string, unknown> | null;
+  artifact: { kind: string; id: string | null; path: string };
+};
+
 type Item = {
-  signal: { id: string; ticker: string; asset_class: string; timeframe: string; direction: string; rating: number; status: string; operator_status: string | null; scan_id: string | null; created_at: string };
+  signal: {
+    id: string; ticker: string; asset_class: string; timeframe: string;
+    direction: string; rating: number; status: string;
+    operator_status: string | null; scan_id: string | null; created_at: string;
+  };
   current_stage: string;
   stages: Stage[];
 };
+
 type Board = { stages: { key: string; label: string }[]; items: Item[] };
 
-const STATUS_COLOR: Record<string, string> = {
-  done: "var(--gain)", running: "var(--steel)", pending: "var(--ink-3)",
-  held: "var(--gold)", rejected: "var(--loss)", failed: "var(--loss)",
-  unavailable: "var(--loss)", skipped: "var(--ink-3)",
+const STATUS_TONE: Record<string, string> = {
+  done: "gain", running: "accent", pending: "neutral", held: "warn",
+  rejected: "loss", failed: "loss", unavailable: "loss", skipped: "neutral",
 };
 
 function dwell(created: string): string {
@@ -32,38 +47,93 @@ function dwell(created: string): string {
   return `${Math.floor(h / 24)}d`;
 }
 
-function StageChip({ s }: { s: Stage }) {
-  return (
-    <span className="rounded px-1 text-[9px] font-bold uppercase" title={`${s.label}: ${s.status}`}
-      style={{ color: STATUS_COLOR[s.status] ?? "var(--ink-3)" }}>
-      {s.label[0]}
-    </span>
-  );
-}
-
 function summaryLine(it: Item): string {
   const st = it.stages.find((s) => s.key === it.current_stage);
-  const sum = st?.summary;
+  const sum = st?.summary as Record<string, number | string | boolean | null> | null;
   if (!sum) return st?.label ?? "";
-  if (it.current_stage === "validation" && sum.win_rate != null) return `win-rate ${Math.round(sum.win_rate * 100)}%`;
-  if (it.current_stage === "gate" && sum.conviction_score != null) return `conviction ${sum.conviction_score.toFixed(2)}${sum.contested ? " · contested" : ""}`;
-  if (it.current_stage === "operator") return sum.operator_status ? `operator: ${sum.operator_status}` : "awaiting operator";
-  if (it.current_stage === "execution" && sum.status) return `order ${sum.status}${sum.fill_price ? ` @ ${sum.fill_price}` : ""}`;
-  if (it.current_stage === "outcome" && sum.outcome) return `${sum.outcome}${sum.realized_move_pct != null ? ` ${sum.realized_move_pct}%` : ""}`;
-  if (it.current_stage === "generation" && sum.action) return `${sum.action} · ${sum.rating}★`;
+  if (it.current_stage === "validation" && sum.win_rate != null)
+    return `win-rate ${Math.round(Number(sum.win_rate) * 100)}%`;
+  if (it.current_stage === "gate" && sum.conviction_score != null)
+    return `conviction ${Number(sum.conviction_score).toFixed(2)}${sum.contested ? " · contested" : ""}`;
+  if (it.current_stage === "operator")
+    return sum.operator_status ? `operator: ${sum.operator_status}` : "awaiting operator";
+  if (it.current_stage === "execution" && sum.status)
+    return `order ${sum.status}${sum.fill_price ? ` @ ${price(Number(sum.fill_price))}` : ""}`;
+  if (it.current_stage === "outcome" && sum.outcome)
+    return `${sum.outcome}${sum.realized_move_pct != null ? ` ${sum.realized_move_pct}%` : ""}`;
+  if (it.current_stage === "generation" && sum.action)
+    return `${sum.action} · ${sum.rating}★`;
   return st?.label ?? "";
+}
+
+function isHeld(it: Item): boolean {
+  const gate = it.stages.find((s) => s.key === "gate");
+  return it.current_stage === "gate" && Boolean(gate?.summary?.contested);
+}
+
+function Card({ it, onOpen }: { it: Item; onOpen: (it: Item) => void }) {
+  const held = isHeld(it);
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(it)}
+      className={`card card--interactive ${held ? "card--accent" : ""}`}
+      style={{ padding: "var(--sp-3)", textAlign: "left", width: "100%" }}
+    >
+      <div className="row gap-2 row--baseline">
+        <span className="mono w-600">{it.signal.ticker}</span>
+        <span className="t-2xs dim">{it.signal.timeframe}</span>
+        <span
+          className={`t-2xs w-600 ${
+            it.signal.direction === "buy" ? "gain" : it.signal.direction === "sell" ? "loss" : "dim"
+          }`}
+        >
+          {it.signal.direction.toUpperCase()}
+        </span>
+        {it.signal.scan_id ? (
+          <span className="t-2xs" style={{ color: "var(--accent-text)" }} title="from a strategy scan">
+            scan
+          </span>
+        ) : null}
+        <span className="t-2xs dim" style={{ marginLeft: "auto" }}>{dwell(it.signal.created_at)}</span>
+      </div>
+
+      <p className="t-xs mt-2" style={{ color: "var(--text-2)" }}>{summaryLine(it)}</p>
+
+      {held ? (
+        <span className="pill pill--warn mt-2">Held · needs you</span>
+      ) : null}
+
+      <div className="row gap-1 mt-2 row--wrap">
+        {it.stages.map((s) => (
+          <span
+            key={s.key}
+            title={`${s.label}: ${s.status}`}
+            aria-label={`${s.label}: ${s.status}`}
+            style={{
+              width: 14, height: 3, borderRadius: "var(--r-full)",
+              background: s.status === "pending" || s.status === "skipped"
+                ? "var(--border-strong)"
+                : `var(--${STATUS_TONE[s.status] === "accent" ? "accent" : STATUS_TONE[s.status] ?? "info"})`,
+            }}
+          />
+        ))}
+      </div>
+    </button>
+  );
 }
 
 export default function JourneyBoard() {
   const router = useRouter();
   const [board, setBoard] = useState<Board | null>(null);
+  const [view, setView] = useState<"board" | "list">("board");
   const [drawer, setDrawer] = useState<{ path: string; title: string } | null>(null);
   const filterQS = useRef<string>("");
 
   const load = useCallback(() => {
     const qs = filterQS.current ? `?${filterQS.current}` : "";
     authFetch(`/v1/journey${qs}`)
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then(setBoard)
       .catch(() => {});
   }, []);
@@ -73,7 +143,7 @@ export default function JourneyBoard() {
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
     load();
-    const t = setInterval(load, 4000); // live advance, no manual refresh
+    const t = setInterval(load, 5_000);
     return () => clearInterval(t);
   }, [load, router]);
 
@@ -82,94 +152,163 @@ export default function JourneyBoard() {
     setDrawer({ path: st.artifact.path, title: `${it.signal.ticker} · ${st.label}` });
   }
 
-  function copyMcp(id: string) {
-    navigator.clipboard?.writeText(`explain_signal("${id}")`).catch(() => {});
+  if (!board) {
+    return <p className="dim">Loading the pipeline…</p>;
   }
-
-  if (!board) return <p style={{ color: "var(--ink-3)" }}>Loading the pipeline…</p>;
 
   const byStage: Record<string, Item[]> = {};
   for (const st of board.stages) byStage[st.key] = [];
   for (const it of board.items) (byStage[it.current_stage] ??= []).push(it);
+  const heldCount = board.items.filter(isHeld).length;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="glass flex items-center gap-3 px-5 py-3">
-        <h1 className="font-display text-2xl">Signal Journey</h1>
-        <span className="text-sm" style={{ color: "var(--ink-3)" }}>
-          watch each idea move Generation → Validation → Gate → Operator → Execution → Outcome
-        </span>
+    <>
+      <div className="page-head">
+        <div>
+          <p className="label">Pipeline</p>
+          <h1 className="page-head__title mt-1">Signal Journey</h1>
+          <p className="page-head__sub">
+            Every idea, from the agents’ verdict through the quant desk and your
+            decision to the outcome.
+          </p>
+        </div>
+        <div className="page-head__actions">
+          {heldCount > 0 ? (
+            <span className="pill pill--warn">{heldCount} held</span>
+          ) : null}
+          <div className="segmented" role="group" aria-label="View">
+            {(["board", "list"] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                className="segmented__btn"
+                aria-pressed={view === v}
+                onClick={() => setView(v)}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       <FilterBar onChange={onFilter} />
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-        {board.stages.map((col) => (
-          <div key={col.key} className="flex flex-col gap-2">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-semibold uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
-                {col.label}
-              </span>
-              <span className="text-[10px]" style={{ color: "var(--ink-3)" }}>{byStage[col.key]?.length ?? 0}</span>
-            </div>
-            <div className="flex flex-col gap-2">
-              {(byStage[col.key] ?? []).map((it) => {
-                const held = it.current_stage === "gate" && it.stages.find((s) => s.key === "gate")?.summary?.contested;
-                return (
-                  <button key={it.signal.id} type="button" onClick={() => openDrill(it)}
-                    className="glass flex flex-col gap-1 rounded-xl p-2.5 text-left"
-                    style={held ? { borderLeft: "3px solid var(--gold)" } : undefined}>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-sm font-bold">{it.signal.ticker}</span>
-                      <span className="text-[10px]" style={{ color: "var(--ink-3)" }}>{it.signal.timeframe}</span>
-                      <span className="text-[10px] font-semibold uppercase"
-                        style={{ color: it.signal.direction === "buy" ? "var(--gain)" : it.signal.direction === "sell" ? "var(--loss)" : "var(--ink-3)" }}>
-                        {it.signal.direction}
-                      </span>
-                      {it.signal.scan_id && <span title="from a strategy scan" style={{ color: "var(--gold)" }}>⚑</span>}
-                      <span className="ml-auto text-[10px]" style={{ color: "var(--ink-3)" }}>{dwell(it.signal.created_at)}</span>
-                    </div>
-                    <div className="text-[11px]" style={{ color: "var(--ink-2)" }}>{summaryLine(it)}</div>
-                    <div className="flex gap-0.5">{it.stages.map((s) => <StageChip key={s.key} s={s} />)}</div>
-                    {/* PS-E operator handoff: gate/operator cards route to the
-                        Fincept deck; the operator's approve/reject lands back
-                        here on the next poll (FIN-B judgment axis). */}
-                    {(it.current_stage === "gate" || it.current_stage === "operator") && (
-                      <div className="mt-1 flex items-center gap-2 border-t pt-1" style={{ borderColor: "var(--border)" }}
-                           onClick={(e) => e.stopPropagation()}>
-                        <a href="/terminal" className="text-[10px] underline" style={{ color: "var(--gold)" }}>
-                          Open in Terminal ↗
-                        </a>
-                        <button type="button" onClick={() => copyMcp(it.signal.id)}
-                          className="text-[10px] underline" style={{ color: "var(--steel)" }}
-                          title={`Copy explain_signal("${it.signal.id}") for the Fincept command deck`}>
-                          copy explain_signal()
-                        </button>
-                      </div>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+      {board.items.length === 0 ? (
+        <section className="card">
+          <div className="empty">
+            <p className="empty__title">Nothing in the pipeline</p>
+            <p className="empty__body">
+              Ideas appear once an analysis reaches conviction. Adjust the
+              filters above, or start a run from the Command Center.
+            </p>
+            <a className="btn btn--primary btn--sm mt-4" href="/command-center">
+              Run an analysis
+            </a>
           </div>
-        ))}
-      </div>
+        </section>
+      ) : view === "board" ? (
+        <div className="grid g-auto-sm gap-3" style={{ alignItems: "start" }}>
+          {board.stages.map((col) => (
+            <section key={col.key} className="col gap-2" aria-labelledby={`col-${col.key}`}>
+              <div className="row row--between" style={{ padding: "0 var(--sp-1)" }}>
+                <span className="label" id={`col-${col.key}`}>{col.label}</span>
+                <span className="t-2xs dim">{byStage[col.key]?.length ?? 0}</span>
+              </div>
+              <div className="col gap-2">
+                {(byStage[col.key] ?? []).map((it) => (
+                  <Card key={it.signal.id} it={it} onOpen={openDrill} />
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      ) : (
+        <section className="card card--flush">
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Instrument</th>
+                  <th scope="col">Stage</th>
+                  <th scope="col">Where it stands</th>
+                  <th scope="col">Operator</th>
+                  <th scope="col" className="tr">Age</th>
+                </tr>
+              </thead>
+              <tbody>
+                {board.items.map((it) => (
+                  <tr key={it.signal.id}>
+                    <td>
+                      <a
+                        href={`/validation/${it.signal.id}`}
+                        className="table__sym"
+                      >{it.signal.ticker}</a>{" "}
+                      <span className="table__sub">
+                        {it.signal.timeframe} · {it.signal.direction}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`pill pill--${isHeld(it) ? "warn" : "neutral"}`}>
+                        {it.stages.find((s) => s.key === it.current_stage)?.label ?? it.current_stage}
+                      </span>
+                    </td>
+                    <td className="t-xs dim truncate" style={{ maxWidth: "16rem" }}>
+                      {summaryLine(it)}
+                    </td>
+                    <td>
+                      {it.signal.operator_status ? (
+                        <span className="pill pill--outline">{it.signal.operator_status}</span>
+                      ) : (
+                        <span className="t-2xs dim">—</span>
+                      )}
+                    </td>
+                    <td className="num tr">{relTime(it.signal.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
-      {drawer && (
-        <div className="fixed inset-0 z-[90] flex justify-end" style={{ background: "color-mix(in srgb, black 40%, transparent)" }}
-             onClick={() => setDrawer(null)}>
-          <div className="flex h-full w-full max-w-3xl flex-col" style={{ background: "var(--ground)" }}
-               onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center gap-3 border-b px-4 py-2" style={{ borderColor: "var(--border)" }}>
-              <span className="font-display">{drawer.title}</span>
-              <a href={drawer.path} className="text-xs underline" style={{ color: "var(--steel)" }}>open full page ↗</a>
-              <button type="button" onClick={() => setDrawer(null)} className="ml-auto text-sm" style={{ color: "var(--ink-2)" }}>✕ close</button>
+      {/* Drill-down reuses the real surface rather than a second detail view. */}
+      {drawer ? (
+        <div
+          className="sheet-backdrop"
+          onClick={() => setDrawer(null)}
+          style={{ justifyContent: "flex-end", alignItems: "stretch" }}
+        >
+          <div
+            className="sheet"
+            role="dialog"
+            aria-modal="true"
+            aria-label={drawer.title}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "min(56rem, 100%)", height: "100%", maxHeight: "100%",
+              display: "flex", flexDirection: "column", borderRadius: 0,
+            }}
+          >
+            <div className="sheet__head">
+              <h2 className="sheet__title">{drawer.title}</h2>
+              <a className="btn btn--ghost btn--sm" href={drawer.path}>Open full page</a>
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => setDrawer(null)}
+              >
+                Close
+              </button>
             </div>
-            {/* reuse the existing surface — zero new detail components */}
-            <iframe src={drawer.path} title={drawer.title} className="flex-1 border-0" />
+            <iframe
+              src={drawer.path}
+              title={drawer.title}
+              style={{ flex: 1, border: 0, width: "100%" }}
+            />
           </div>
         </div>
-      )}
-    </div>
+      ) : null}
+    </>
   );
 }
