@@ -4,9 +4,17 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 // Next.js hydration requires inline scripts; Tailwind/Framer inject inline
 // styles. Everything else is locked to self + the API origin.
+//
+// 'unsafe-eval' is added in DEVELOPMENT ONLY. The Next dev bundler evaluates
+// its HMR runtime with eval(); without this the dev bundle silently fails to
+// execute and the app renders server HTML that never hydrates — no console
+// error, just a dead page. Production builds contain no eval, so the shipped
+// policy stays strict. Never let this reach a production header.
+const DEV = process.env.NODE_ENV !== "production";
+
 const csp = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  `script-src 'self' 'unsafe-inline'${DEV ? " 'unsafe-eval'" : ""}`,
   "style-src 'self' 'unsafe-inline'",
   `connect-src 'self' ${API}`,
   "img-src 'self' data: blob:",

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { Inter, Cormorant_Garamond, JetBrains_Mono } from "next/font/google";
+import AppShell from "../components/harmony/AppShell";
 
 // Load order matters: design system → material treatment → app bridge.
 import "./harmony.css";
@@ -100,18 +101,18 @@ export default async function RootLayout({
           Skip to content
         </a>
 
-        {/* TRANSITIONAL — the Harmony rail + topbar shell lands in the next
-            step. Until then this renders content directly so the design
-            foundation can be reviewed without half-built chrome around it. */}
-        <main id="main" className="page">
+        <AppShell
+          brandName={theme.brand_name}
+          disclaimer={
+            <>
+              {theme.brand_name} produces research and analysis. It does not
+              provide investment advice.{" "}
+              <a href="/legal">Legal &amp; disclosures</a>
+            </>
+          }
+        >
           {children}
-        </main>
-
-        <footer className="foot">
-          {theme.brand_name} produces research and analysis. It does not provide
-          investment advice.{" "}
-          <a href="/legal">Legal &amp; disclosures</a>
-        </footer>
+        </AppShell>
       </body>
     </html>
   );
