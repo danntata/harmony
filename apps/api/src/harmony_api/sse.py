@@ -47,7 +47,15 @@ async def event_stream(app, tenant_id, analysis_id, last_event_id: int):
 
         for row in rows:
             seen = row.seq
-            yield format_sse(row.seq, row.event_type, row.payload)
+            # `_at` is added on replay so the reasoning chain can show when each
+            # step actually happened rather than when the browser received it —
+            # the two differ by the whole run length on a replayed stream.
+            # Additive: consumers that ignore it are unaffected. Live events
+            # published through Redis are received as they happen, so the
+            # client falls back to arrival time for those.
+            payload = dict(row.payload or {})
+            payload.setdefault("_at", row.created_at.isoformat())
+            yield format_sse(row.seq, row.event_type, payload)
             if row.event_type in TERMINAL_EVENTS:
                 return
 
