@@ -1,22 +1,61 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { API, authFetch, getToken } from "../../lib/auth";
 
-/* FIN-A: the Fincept operator terminal, KasmVNC-streamed through Harmony's
+/* FIN-A: the Fincept operator deck, KasmVNC-streamed through Harmony's
    authenticated proxy. Admin-only; the container has no public port.
 
-   The proxy contract is unchanged — same session URL, same nonce-based
-   reconnect, same health poll via /v1/admin/services (a raw fetch of the
-   cookie-authed proxy would fail CORS from this origin and false-alarm). */
+   WHY THIS IS A LAUNCH PAD AND NOT AN EMBED (decided 2026-07-26).
+   The stream itself is sound — it renders correctly in its own tab. What is
+   not sound is embedding it: the KasmVNC socket needs Harmony's terminal
+   cookie, and in a cross-site iframe (web :3000 inside api :8000) that cookie
+   must be SameSite=None; Secure; Partitioned. Browsers will not deliver that
+   over plain http, and Chrome keeps tightening third-party cookie rules, so
+   the embed fails in dev and is one policy change from failing in production.
+
+   A 1024x768 VNC canvas squeezed into a card was also the worst way to use a
+   desktop terminal. So the deck opens in its own window, where it has the
+   whole screen and no cookie-partitioning problem, and this page becomes what
+   it should always have been: the door, plus what to do once you are through. */
+
+type Services = Record<string, { healthy: boolean; status_code: number; latency_ms: number | null }>;
+
+const RECIPES: { title: string; call: string; why: string }[] = [
+  {
+    title: "Understand a contested signal",
+    call: 'explain_signal("<signal-id>")',
+    why: "Per-lens breakdown — technical, fundamental, news, sentiment, risk — plus the debate and the final decision.",
+  },
+  {
+    title: "Record your judgment",
+    call: 'set_signal_status("<signal-id>", "approve" | "reject" | "needs_review")',
+    why: "A reject removes the signal from automation eligibility, re-checked again at placement.",
+  },
+  {
+    title: "Leave institutional memory",
+    call: 'attach_operator_note("<signal-id>", "why I overrode this")',
+    why: "Insert-only and versioned; it surfaces on the signal card and in the audit thread.",
+  },
+  {
+    title: "See the whole thread",
+    call: 'get_signal_thread("<signal-id>")',
+    why: "Thesis → validation → orders → fills → notes, in order.",
+  },
+];
 
 export default function TerminalPage() {
   const router = useRouter();
-  const frameRef = useRef<HTMLIFrameElement>(null);
   const [allowed, setAllowed] = useState<boolean | null>(null);
-  const [lost, setLost] = useState(false);
-  const [nonce, setNonce] = useState(0);
+  const [services, setServices] = useState<Services | null>(null);
+
+  const load = useCallback(() => {
+    authFetch("/v1/admin/services")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setServices)
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
@@ -28,27 +67,12 @@ export default function TerminalPage() {
 
   useEffect(() => {
     if (!allowed) return;
-    const t = setInterval(() => {
-      authFetch("/v1/admin/services")
-        .then((r) => r.json())
-        .then((s) => setLost(s.fincept ? !s.fincept.healthy : false))
-        .catch(() => {});
-    }, 15000);
+    load();
+    const t = setInterval(load, 15_000);
     return () => clearInterval(t);
-  }, [allowed]);
+  }, [allowed, load]);
 
-  const fullscreen = useCallback(() => {
-    frameRef.current?.requestFullscreen?.();
-  }, []);
-
-  const reconnect = useCallback(() => {
-    setLost(false);
-    setNonce((n) => n + 1);
-  }, []);
-
-  if (allowed === null) {
-    return <p className="dim">Loading…</p>;
-  }
+  if (allowed === null) return <p className="dim">Loading…</p>;
 
   if (!allowed) {
     return (
@@ -63,6 +87,14 @@ export default function TerminalPage() {
     );
   }
 
+  const fincept = services?.fincept;
+  const up = fincept?.healthy ?? null;
+  // The session URL carries the JWT: the proxy exchanges it for a
+  // terminal-scoped cookie and redirects into the stream.
+  const href = `${API}/v1/terminal/session?access_token=${encodeURIComponent(
+    getToken() ?? "",
+  )}&_=${Date.now()}`;
+
   return (
     <>
       <div className="page-head">
@@ -76,56 +108,85 @@ export default function TerminalPage() {
         </div>
         <div className="page-head__actions">
           <span className="pill pill--outline">View &amp; judge · never execute</span>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={reconnect}>
-            Reconnect
-          </button>
-          <a
-            className="btn btn--ghost btn--sm"
-            href={`${API}/v1/terminal/session?access_token=${encodeURIComponent(
-              getToken() ?? "",
-            )}&_=${Date.now()}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open in its own tab — the fallback if embedding is blocked"
-          >
-            New tab ↗
-          </a>
-          <button type="button" className="btn btn--primary btn--sm" onClick={fullscreen}>
-            Fullscreen
-          </button>
         </div>
       </div>
 
-      {lost ? (
-        <section className="card">
-          <div className="empty">
-            <p className="empty__title">Terminal stream lost</p>
-            <p className="empty__body">
-              The Fincept container is unreachable. It restarts on its own —
-              reconnect in a few seconds.
-            </p>
-            <button type="button" className="btn btn--primary btn--sm mt-4" onClick={reconnect}>
-              Reconnect now
-            </button>
+      <section className="card card--raised card--accent" aria-labelledby="open-h">
+        <div className="card__head">
+          <div>
+            <p className="label label--accent">Operator deck</p>
+            <h2 className="card__title mt-1" id="open-h">
+              {up === null ? "Checking the deck…"
+                : up ? "Ready — opens in its own window"
+                  : "The deck is not reachable"}
+            </h2>
           </div>
-        </section>
-      ) : (
-        <section
-          className="card card--flush matte"
-          style={{ height: "calc(100vh - 16rem)", minHeight: "28rem", overflow: "hidden" }}
-        >
-          <iframe
-            key={nonce}
-            ref={frameRef}
-            title="Fincept Terminal"
-            src={`${API}/v1/terminal/session?access_token=${encodeURIComponent(
-              getToken() ?? "",
-            )}&_=${nonce}-${Date.now()}`}
-            style={{ width: "100%", height: "100%", border: 0, display: "block" }}
-            allow="clipboard-read; clipboard-write; fullscreen"
-          />
-        </section>
-      )}
+          {up === null ? null : up ? (
+            <span className="live">
+              Online{fincept?.latency_ms != null ? ` · ${fincept.latency_ms}ms` : ""}
+            </span>
+          ) : (
+            <span className="pill pill--loss">Down</span>
+          )}
+        </div>
+
+        <p className="t-md muted">
+          The deck runs as a streamed desktop application. It opens in a
+          separate window so it gets the whole screen, keyboard and clipboard —
+          an embedded frame gave it a cramped canvas and depended on
+          third-party cookie rules that browsers no longer guarantee.
+        </p>
+
+        <div className="row gap-2 row--wrap mt-4">
+          <a
+            className="btn btn--primary"
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-disabled={up === false}
+          >
+            Open the terminal ↗
+          </a>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={load}>
+            Re-check
+          </button>
+        </div>
+
+        {up === false ? (
+          <p className="t-sm mt-3">
+            <span className="pill pill--loss">Unreachable</span>{" "}
+            <span className="muted">
+              The container restarts on its own. If it stays down, the usual
+              cause is a stale X lock wedging the display server — recreate the
+              container rather than restarting it.
+            </span>
+          </p>
+        ) : null}
+      </section>
+
+      <section className="card" aria-labelledby="recipes-h">
+        <div className="card__head">
+          <h2 className="card__title" id="recipes-h">What to do in there</h2>
+          <span className="t-2xs dim">MCP calls the deck exposes</span>
+        </div>
+
+        <div className="grid g-2 gap-4">
+          {RECIPES.map((r) => (
+            <div className="card card--inset" key={r.title} style={{ padding: "var(--sp-4)" }}>
+              <p className="w-600">{r.title}</p>
+              <p className="mono t-xs mt-2" style={{ color: "var(--accent-text)", wordBreak: "break-all" }}>
+                {r.call}
+              </p>
+              <p className="t-sm muted mt-2">{r.why}</p>
+            </div>
+          ))}
+        </div>
+
+        <p className="t-2xs dim mt-4">
+          Your judgment lands back on the signal card and the Journey board
+          within a few seconds — nothing needs refreshing here.
+        </p>
+      </section>
     </>
   );
 }

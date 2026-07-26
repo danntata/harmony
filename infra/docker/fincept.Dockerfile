@@ -57,6 +57,20 @@ RUN chmod +x /defaults/autostart /opt/fincept/AppRun
 RUN sed -Ei 's|(proxy_pass\s+http://127\.0\.0\.1:6901);|\1/websockify;|' \
     /defaults/default.conf
 
+# Stale X lock trap (debugged 2026-07-26). If Xvnc dies uncleanly it leaves
+# /tmp/.X1-lock behind. s6 restarts the service, Xvnc finds the lock, prints
+# "Server is already active for display 1" and dies again — forever. The
+# container stays "Up" while the display never comes back, so the KasmVNC
+# client has no framebuffer and the browser throws
+# "TypeError: cannot read properties of undefined".
+#
+# init-custom-files only runs at cold start, which does not help a mid-life
+# restart loop, so the cleanup belongs in the service's own run script where
+# it executes on EVERY attempt. This container runs exactly one X server, so
+# clearing all locks is safe.
+RUN sed -i '/^exec s6-setuidgid abc/i rm -f /tmp/.X*-lock /tmp/.X11-unix/X* 2>/dev/null || true' \
+    /etc/s6-overlay/s6-rc.d/svc-kasmvnc/run
+
 # Fincept state (PIN, settings, connector keys) lives under the kasm user's
 # home inside /config — the named volume in compose persists it.
 VOLUME /config
