@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="description" content="Harmony OS — five specialist agents deliberating a BUY recommendation on NVDA, with the full reasoning chain and the staged order awaiting approval." />
+<meta name="color-scheme" content="dark light" />
+<title>Command Center · Harmony OS</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="assets/harmony.css" />
+
+<!-- Resolve theme before first paint to avoid a flash of the wrong surface. -->
+<script>
+  (function () {
+    try {
+      var t = localStorage.getItem('harmony.theme');
+      if (t !== 'dark' && t !== 'light') {
+        t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      }
+      document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body>
+
+<a class="skip-link" href="#main">Skip to main content</a>
+
+<div class="app">
+
+  <!-- ==================== RAIL ==================== -->
+  <aside class="rail" id="rail" data-open="false">
+    <div class="rail__brand">
+      <span class="rail__mark" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3 18 12 12 21 6 12Z"/></svg>
+      </span>
+      <span class="rail__name">Harmony <em>OS</em></span>
+    </div>
+
+    <nav class="rail__nav" aria-label="Primary">
+      <div>
+        <p class="rail__group-label" id="nav-workspace">Workspace</p>
+        <ul aria-labelledby="nav-workspace">
+          <li><a class="rail__link" href="index.html">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V21H3z"/></svg>
+            Today</a></li>
+          <li><a class="rail__link" href="dashboard.html">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>
+            Dashboard</a></li>
+        </ul>
+      </div>
+
+      <div>
+        <p class="rail__group-label" id="nav-intel">Intelligence</p>
+        <ul aria-labelledby="nav-intel">
+          <li><a class="rail__link" href="command-center.html" aria-current="page">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/></svg>
+            Command Center <span class="rail__badge">1</span></a></li>
+          <li><a class="rail__link" href="vibe-trading.html">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 1 1 21 11.5z"/></svg>
+            Strategy Studio</a></li>
+          <li><a class="rail__link" href="research-terminal.html">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            Research</a></li>
+        </ul>
+      </div>
+
+      <div>
+        <p class="rail__group-label" id="nav-planning">Planning</p>
+        <ul aria-labelledby="nav-planning">
+          <li><a class="rail__link" href="calendar.html">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+            Calendar</a></li>
+          <li><a class="rail__link" href="style-guide.html">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r="2.5"/><circle cx="19" cy="13" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="10" cy="20" r="2.5"/></svg>
+            Design system</a></li>
+        </ul>
+      </div>
+    </nav>
+
+    <div class="rail__foot">
+      <button type="button" class="rail__link" data-palette-open>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        Search <span class="kbd" style="margin-left:auto">⌘K</span>
+      </button>
+      <div class="row gap-2" style="padding:0 var(--sp-3)">
+        <span class="msg__avatar" aria-hidden="true">D</span>
+        <span class="col" style="min-width:0">
+          <span class="t-sm w-600 truncate">Mr. Delacroix</span>
+          <span class="label" style="letter-spacing:.06em">Principal</span>
+        </span>
+        <button type="button" class="btn btn--ghost btn--icon btn--sm" data-theme-toggle aria-label="Switch theme" style="margin-left:auto">
+          <svg data-icon="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+          <svg data-icon="moon" class="hide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== MAIN ==================== -->
+  <div class="main">
+
+    <header class="topbar">
+      <button type="button" class="topbar__trigger" data-rail-trigger aria-label="Open navigation" aria-expanded="false" aria-controls="rail">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      </button>
+
+      <button type="button" class="field topbar__search" data-palette-open aria-label="Search symbols, pages and actions">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+        <span class="topbar__search__label dim t-sm truncate">Search symbols, actions…</span>
+        <span class="kbd" style="margin-left:auto">⌘K</span>
+      </button>
+
+      <span class="topbar__spacer"></span>
+
+      <span class="live">Markets open</span>
+      <span class="topbar__meta topbar__meta--optional">
+        <time data-clock="full">25 Jul 2026 · 14:32 EST</time>
+      </span>
+    </header>
+
+    <main id="main" class="page">
+
+      <!-- ---------- Page head ---------- -->
+      <div class="page-head">
+        <div>
+          <p class="label">Subject · NVDA · $482.14</p>
+          <h1 class="page-head__title mt-1">Agent consensus</h1>
+          <p class="page-head__sub">
+            Five specialist agents are deliberating on your behalf. Below: their reasoning chains,
+            their disagreement, and the consensus they’re reaching.
+          </p>
+          <div class="row gap-3 mt-2 row--wrap">
+            <span class="live">Deliberating</span>
+            <span class="dim t-2xs mono">Last update <time data-clock>14:32 EST</time></span>
+          </div>
+        </div>
+        <div class="page-head__actions">
+          <div class="segmented" role="group" aria-label="Deliberation controls">
+            <button type="button" class="segmented__btn">Pause</button>
+            <button type="button" class="segmented__btn">Step</button>
+            <button type="button" class="segmented__btn">Replay</button>
+          </div>
+          <button type="button" class="btn btn--secondary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+            Re-deliberate
+          </button>
+        </div>
+      </div>
+
+      <!-- ---------- Consensus + debate ---------- -->
+      <section class="grid g-12" aria-label="Consensus recommendation">
+
+        <!-- Consensus -->
+        <div class="card card--raised col-7">
+          <div class="card__head">
+            <h2 class="card__title">Consensus recommendation</h2>
+            <span class="pill pill--accent">Orchestrator · 5 agents</span>
+          </div>
+
+          <div class="stat-head">
+            <div class="stat">
+              <p class="label">Verdict</p>
+              <p class="stat__value stat__value--hero gain">BUY <span class="muted">on NVDA</span></p>
+              <div class="stat__delta mt-3 row--wrap">
+                <span class="pill pill--gain">Conviction · 7.4 / 10</span>
+                <span class="pill pill--accent">Size · 2.4% of book</span>
+                <span class="pill pill--neutral">Stop · 6% / $453</span>
+              </div>
+            </div>
+            <dl class="stat-head__aside col gap-4 tr">
+              <div>
+                <dt class="label">Confidence</dt>
+                <dd class="stat__value stat__value--lg num mt-1">74%</dd>
+              </div>
+              <div>
+                <dt class="label">Hold horizon</dt>
+                <dd class="stat__value stat__value--sm mt-1">3 weeks</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="card__divider"></div>
+
+          <div class="scale">
+            <div class="row row--between">
+              <span class="label">Where the consensus landed</span>
+              <span class="num t-2xs dim">74 / 100</span>
+            </div>
+            <div class="scale__ticks" aria-hidden="true">
+              <span>Strong Sell</span><span>Sell</span><span>Hold</span><span>Buy</span><span>Strong Buy</span>
+            </div>
+            <div class="scale__track" role="img"
+                 aria-label="Consensus scale from strong sell to strong buy. The marker sits at 74 of 100, in the buy band.">
+              <span class="scale__marker" style="left:74%"></span>
+            </div>
+            <p class="t-2xs dim mt-1">
+              Marker plots <strong>confidence (74%)</strong>. Conviction is a separate metric at 7.4 / 10.
+            </p>
+          </div>
+        </div>
+
+        <!-- Bull vs Bear -->
+        <div class="card col-5">
+          <div class="card__head">
+            <div>
+              <h2 class="card__title">Bull vs. Bear</h2>
+              <p class="label mt-1">The debate</p>
+            </div>
+            <span class="live">Live</span>
+          </div>
+
+          <div class="grid g-2" style="gap:var(--sp-3)">
+
+            <!-- Bull case -->
+            <div class="card card--inset" style="padding:var(--sp-4)">
+              <div class="row row--between gap-2">
+                <span class="pill pill--gain">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8M14 7h7v7"/></svg>
+                  Bull case
+                </span>
+                <span class="num t-sm gain">+12.8%</span>
+              </div>
+              <ul class="col gap-2 mt-3 t-sm">
+                <li class="row row--top gap-2"><span class="gain" aria-hidden="true">·</span><span>Data-center revenue tracking $14B run-rate</span></li>
+                <li class="row row--top gap-2"><span class="gain" aria-hidden="true">·</span><span>Blackwell ramp 2 quarters ahead of plan</span></li>
+                <li class="row row--top gap-2"><span class="gain" aria-hidden="true">·</span><span>Insider buying by CFO at $440</span></li>
+                <li class="row row--top gap-2"><span class="gain" aria-hidden="true">·</span><span>Forward P/E compressing on earnings</span></li>
+              </ul>
+            </div>
+
+            <!-- Bear case -->
+            <div class="card card--inset" style="padding:var(--sp-4)">
+              <div class="row row--between gap-2">
+                <span class="pill pill--loss">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l6 6 4-4 8 8M14 17h7v-7"/></svg>
+                  Bear case
+                </span>
+                <span class="num t-sm loss">−8.4%</span>
+              </div>
+              <ul class="col gap-2 mt-3 t-sm">
+                <li class="row row--top gap-2"><span class="loss" aria-hidden="true">·</span><span>Concentration in 3 hyperscaler customers</span></li>
+                <li class="row row--top gap-2"><span class="loss" aria-hidden="true">·</span><span>Custom silicon from Google/Amazon at 2026</span></li>
+                <li class="row row--top gap-2"><span class="loss" aria-hidden="true">·</span><span>RSI divergence on hourly chart</span></li>
+                <li class="row row--top gap-2"><span class="loss" aria-hidden="true">·</span><span>China export controls — ongoing</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- Reasoning chain + agents ---------- -->
+      <section class="grid g-12" aria-label="Reasoning and specialist agents">
+
+        <div class="card col-8">
+          <div class="card__head">
+            <div>
+              <h2 class="card__title">How the system thought</h2>
+              <p class="label mt-1">Reasoning chain · top to bottom</p>
+            </div>
+            <div class="row gap-3 row--wrap">
+              <span class="num t-2xs dim">5 of 11 steps shown · 8.2s · 4 sources</span>
+              <button type="button" class="btn btn--ghost btn--sm">Show all steps</button>
+            </div>
+          </div>
+
+          <ol class="chain">
+
+            <!-- Step 1 -->
+            <li class="chain__step">
+              <span class="chain__dot" aria-hidden="true">1</span>
+              <div class="chain__meta">
+                <span class="num t-2xs dim">14:32:03</span>
+                <span class="pill pill--neutral">Ingest</span>
+                <span class="agent__role">momentum agent</span>
+              </div>
+              <p class="chain__body">
+                Pulled last 60 trading days for <em>NVDA</em>: 1.42 ATR average, 14% above 50d MA, RSI 67.
+                Volume profile shows accumulation in the 460–480 range. Constructed as a
+                <em>momentum continuation</em> candidate.
+              </p>
+              <p class="chain__foot">→ confidence: <span class="gain">+12%</span> · latency: 1.4s</p>
+            </li>
+
+            <!-- Step 2 -->
+            <li class="chain__step">
+              <span class="chain__dot" aria-hidden="true">2</span>
+              <div class="chain__meta">
+                <span class="num t-2xs dim">14:32:04</span>
+                <span class="pill pill--neutral">Cross-check</span>
+                <span class="agent__role">macro agent</span>
+              </div>
+              <p class="chain__body">
+                Fed minutes tomorrow. 10Y at 4.21% — supportive but fragile. Dollar weakening. Risk-on
+                regime intact. <em>Momentum setups</em> have positive expectancy in current regime
+                (backtest 2018-2024: 64% win rate).
+              </p>
+              <p class="chain__foot">→ confidence: <span class="gain">+8%</span> · latency: 0.7s</p>
+            </li>
+
+            <!-- Step 3 — the dissent -->
+            <li class="chain__step">
+              <span class="chain__dot" aria-hidden="true">3</span>
+              <div class="chain__meta">
+                <span class="num t-2xs dim">14:32:06</span>
+                <span class="pill pill--neutral">Risk gate</span>
+                <span class="pill pill--warn">Dissent</span>
+                <span class="agent__role">risk agent</span>
+              </div>
+              <p class="chain__body">
+                Current NVDA exposure: 4.1% of book. Adding 2.4% would breach single-name cap of 6.5%.
+                <strong>Proposal capped at +1.8%</strong>. VaR impact: +0.18% (within tolerance).
+              </p>
+              <p class="chain__foot">→ confidence: <span class="loss">-4%</span> (constrained) · latency: 0.3s</p>
+            </li>
+
+            <!-- Step 4 — in progress -->
+            <li class="chain__step">
+              <span class="chain__dot chain__dot--active" aria-hidden="true">
+                <span class="thinking"><span></span><span></span><span></span></span>
+              </span>
+              <div class="chain__meta">
+                <span class="num t-2xs dim">14:32:09</span>
+                <span class="pill pill--accent">Sentiment scan</span>
+                <span class="agent__role">sentiment agent</span>
+              </div>
+              <p class="chain__body muted"><em>Scanning 1,248 news items, 412 social posts, 18 analyst notes…</em></p>
+              <p class="chain__foot">in progress · 2.1s elapsed</p>
+            </li>
+
+            <!-- Step 5 — consensus -->
+            <li class="chain__step">
+              <span class="chain__dot chain__dot--done" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </span>
+              <div class="chain__meta">
+                <span class="num t-2xs dim">14:32:11</span>
+                <span class="pill pill--gain">Consensus</span>
+                <span class="agent__role">orchestrator</span>
+              </div>
+              <p class="chain__body">
+                Weighted average across all 5 agents: <strong>BUY 7.4/10</strong>. Position sized to risk
+                constraints. Order staged but not submitted — <strong>awaiting your approval</strong>.
+              </p>
+              <p class="chain__foot">→ recommendation ready · 8.2s total</p>
+            </li>
+          </ol>
+        </div>
+
+        <!-- Specialist agents -->
+        <div class="col-4 col gap-3">
+          <p class="label">Specialist agents</p>
+
+          <article class="agent agent--momentum">
+            <div class="agent__head">
+              <span class="agent__avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></svg>
+              </span>
+              <div>
+                <h3 class="agent__name">Momentum</h3>
+                <p class="agent__role">price-action · 60d</p>
+              </div>
+              <p class="agent__score"><b>8.2</b> <span>/ 10</span></p>
+            </div>
+            <div class="meter" role="meter" aria-valuenow="8.2" aria-valuemin="0" aria-valuemax="10" aria-label="Momentum agent score">
+              <div class="meter__fill" data-fill="0.82"></div>
+            </div>
+            <p class="agent__quote">“The cleanest trend since March. Trust the tape.”</p>
+          </article>
+
+          <article class="agent agent--risk">
+            <div class="agent__head">
+              <span class="agent__avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 L4 6 V12 C4 17 7 21 12 22 C17 21 20 17 20 12 V6 Z"/></svg>
+              </span>
+              <div>
+                <h3 class="agent__name">Risk</h3>
+                <p class="agent__role">sizing · caps</p>
+              </div>
+              <p class="agent__score"><b>6.1</b> <span>/ 10</span></p>
+            </div>
+            <div class="meter" role="meter" aria-valuenow="6.1" aria-valuemin="0" aria-valuemax="10" aria-label="Risk agent score">
+              <div class="meter__fill" data-fill="0.61"></div>
+            </div>
+            <p class="agent__quote">“I respect the thesis, but the book doesn’t.”</p>
+          </article>
+
+          <article class="agent agent--macro">
+            <div class="agent__head">
+              <span class="agent__avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 010 18M12 3a14 14 0 000 18"/></svg>
+              </span>
+              <div>
+                <h3 class="agent__name">Macro</h3>
+                <p class="agent__role">rates · regime</p>
+              </div>
+              <p class="agent__score"><b>7.0</b> <span>/ 10</span></p>
+            </div>
+            <div class="meter" role="meter" aria-valuenow="7.0" aria-valuemin="0" aria-valuemax="10" aria-label="Macro agent score">
+              <div class="meter__fill" data-fill="0.70"></div>
+            </div>
+            <p class="agent__quote">“Tide is going out slowly. Don’t fight it.”</p>
+          </article>
+
+          <article class="agent agent--flow">
+            <div class="agent__head">
+              <span class="agent__avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l3-9 4 18 3-9h6"/></svg>
+              </span>
+              <div>
+                <h3 class="agent__name">Flow</h3>
+                <p class="agent__role">dark pool · options</p>
+              </div>
+              <p class="agent__score"><b>7.8</b> <span>/ 10</span></p>
+            </div>
+            <div class="meter" role="meter" aria-valuenow="7.8" aria-valuemin="0" aria-valuemax="10" aria-label="Flow agent score">
+              <div class="meter__fill" data-fill="0.78"></div>
+            </div>
+            <p class="agent__quote">“Unusual call buying at $500 strike. Smart money leading.”</p>
+          </article>
+
+          <article class="agent agent--sentiment">
+            <div class="agent__head">
+              <span class="agent__avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 01-9 8.4 8.5 8.5 0 01-3.8-.9L3 21l1.9-5.2A8.4 8.4 0 1121 11.5z"/></svg>
+              </span>
+              <div>
+                <h3 class="agent__name">Sentiment</h3>
+                <p class="agent__role">news · social</p>
+              </div>
+              <p class="agent__score"><b>6.4</b> <span>/ 10</span></p>
+            </div>
+            <div class="meter" role="meter" aria-valuenow="6.4" aria-valuemin="0" aria-valuemax="10" aria-label="Sentiment agent score">
+              <div class="meter__fill" data-fill="0.64"></div>
+            </div>
+            <p class="agent__quote">“Constructive but crowded. Watch the consensus.”</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- ---------- Staged order + activity ---------- -->
+      <section class="grid g-12" aria-label="Staged order and agent activity">
+
+        <!-- Staged order -->
+        <div class="card card--raised col-7" id="staged">
+          <div class="card__head">
+            <div>
+              <h2 class="card__title">NVDA · limit</h2>
+              <p class="label mt-1">Staged order · awaiting your approval</p>
+            </div>
+            <span class="pill pill--accent">Pre-market check passed</span>
+          </div>
+
+          <div class="card__divider"></div>
+
+          <dl class="grid g-4">
+            <div class="stat">
+              <dt class="label">Side</dt>
+              <dd class="stat__value stat__value--sm gain mt-1">BUY</dd>
+            </div>
+            <div class="stat">
+              <dt class="label">Quantity</dt>
+              <dd class="stat__value stat__value--sm num mt-1">2,100</dd>
+            </div>
+            <div class="stat">
+              <dt class="label">Limit</dt>
+              <dd class="stat__value stat__value--sm num mt-1">$479.00</dd>
+            </div>
+            <div class="stat">
+              <dt class="label">Notional</dt>
+              <dd class="stat__value stat__value--sm num mt-1">$1,005,900</dd>
+            </div>
+            <div class="stat">
+              <dt class="label">Type</dt>
+              <dd class="stat__value stat__value--sm mt-1">GTC</dd>
+            </div>
+            <div class="stat">
+              <dt class="label">Stop</dt>
+              <dd class="stat__value stat__value--sm num mt-1">$453.21</dd>
+            </div>
+            <div class="stat">
+              <dt class="label">Target</dt>
+              <dd class="stat__value stat__value--sm num mt-1">$524.00</dd>
+            </div>
+            <div class="stat">
+              <dt class="label">R/R</dt>
+              <dd class="stat__value stat__value--sm num mt-1">1.74 : 1</dd>
+              <dd class="mt-1"><span class="pill pill--warn">Below 2:1 target</span></dd>
+            </div>
+          </dl>
+
+          <div class="card__divider"></div>
+
+          <p class="row row--top gap-2 row--wrap">
+            <span class="pill pill--warn">Sizing conflict</span>
+            <span class="t-sm muted">Risk agent capped this at 1.8% of book — order is sized to the cap.</span>
+          </p>
+
+          <div class="row gap-2 mt-4 row--wrap">
+            <button type="button" class="btn btn--success" data-confirm-open>Approve &amp; submit</button>
+            <button type="button" class="btn btn--secondary">Edit</button>
+            <button type="button" class="btn btn--danger">Decline</button>
+            <button type="button" class="btn btn--ghost">Defer to close</button>
+          </div>
+        </div>
+
+        <!-- Agent activity -->
+        <div class="card col-5">
+          <div class="card__head">
+            <div>
+              <h2 class="card__title">The trail</h2>
+              <p class="label mt-1">Agent activity · last hour</p>
+            </div>
+            <span class="num t-2xs dim"><time data-clock>14:32 EST</time></span>
+          </div>
+
+          <div class="scroll-y max-h-72">
+
+            <details class="disclosure" open>
+              <summary>
+                <svg class="disclosure__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                <span class="col gap-1" style="flex:1;min-width:0">
+                  <span class="row row--between gap-3">
+                    <span class="t-sm w-600">Momentum · NVDA entry signal</span>
+                    <span class="num t-2xs dim">14:32</span>
+                  </span>
+                </span>
+              </summary>
+              <div class="disclosure__panel">
+                <p>60-day breakout confirmed. Volume +2.4σ. Submitted to risk.</p>
+                <p class="mt-2">RSI: 67.4 · ATR: 1.42% · Volume profile: 2.4σ above 30d mean · Position size requested: 2.4% of book.</p>
+              </div>
+            </details>
+
+            <details class="disclosure">
+              <summary>
+                <svg class="disclosure__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                <span class="col gap-1" style="flex:1;min-width:0">
+                  <span class="row row--between gap-3">
+                    <span class="t-sm w-600">Risk · cap-breach warning</span>
+                    <span class="num t-2xs dim">14:32</span>
+                  </span>
+                </span>
+              </summary>
+              <div class="disclosure__panel">
+                <p>NVDA exposure would exceed 6.5% single-name cap. Sizing reduced 25%.</p>
+              </div>
+            </details>
+
+            <details class="disclosure">
+              <summary>
+                <svg class="disclosure__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                <span class="col gap-1" style="flex:1;min-width:0">
+                  <span class="row row--between gap-3">
+                    <span class="t-sm w-600">Flow · unusual options activity</span>
+                    <span class="num t-2xs dim">14:30</span>
+                  </span>
+                </span>
+              </summary>
+              <div class="disclosure__panel">
+                <p>$500 strike calls, Aug expiry. Volume 8x OI. Notional ~$4.2M.</p>
+              </div>
+            </details>
+
+            <details class="disclosure">
+              <summary>
+                <svg class="disclosure__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                <span class="col gap-1" style="flex:1;min-width:0">
+                  <span class="row row--between gap-3">
+                    <span class="t-sm w-600">Macro · regime stable</span>
+                    <span class="num t-2xs dim">14:28</span>
+                  </span>
+                </span>
+              </summary>
+              <div class="disclosure__panel">
+                <p>DXY -0.18. 10Y -2bp. Risk-on window remains open.</p>
+              </div>
+            </details>
+
+            <details class="disclosure">
+              <summary>
+                <svg class="disclosure__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+                <span class="col gap-1" style="flex:1;min-width:0">
+                  <span class="row row--between gap-3">
+                    <span class="t-sm w-600">Sentiment · Bloomberg upgrade</span>
+                    <span class="num t-2xs dim">14:24</span>
+                  </span>
+                </span>
+              </summary>
+              <div class="disclosure__panel">
+                <p>HSBC upgrades to BUY, PT $540. Adds to bull case.</p>
+              </div>
+            </details>
+
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <footer class="foot">
+      <span>Harmony OS · Command Center</span>
+      <span>v1.0 · prototype</span>
+    </footer>
+  </div>
+</div>
+
+<!-- ==================== CONFIRMATION SHEET ==================== -->
+<div class="sheet-backdrop" id="confirm-sheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-lede">
+    <div class="sheet__head">
+      <h2 class="sheet__title" id="confirm-title">Confirm this order</h2>
+      <p class="muted t-md mt-1" id="confirm-lede">Buy 2,100 NVDA at limit $479.00 — $1,005,900.</p>
+    </div>
+
+    <div class="sheet__body">
+      <div>
+        <p class="label mb-2">What changes in your book</p>
+        <div class="diff">
+          <div class="diff__row">
+            <span class="diff__label">NVDA exposure</span>
+            <span class="dim">4.1%</span>
+            <span class="diff__arrow" aria-hidden="true">→</span>
+            <span class="w-600">5.9% of book</span>
+          </div>
+          <div class="diff__row">
+            <span class="diff__label">Cash</span>
+            <span class="dim">$3.12M</span>
+            <span class="diff__arrow" aria-hidden="true">→</span>
+            <span class="w-600">$2.12M</span>
+          </div>
+          <div class="diff__row">
+            <span class="diff__label">Single-name cap</span>
+            <span class="dim">6.5%</span>
+            <span class="diff__arrow" aria-hidden="true">·</span>
+            <span class="gain w-600">Within limit</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="row row--top gap-2 row--wrap">
+        <span class="pill pill--warn">Sizing conflict</span>
+        <span class="t-sm muted">Risk agent capped this at 1.8% of book — order is sized to the cap.</span>
+      </p>
+    </div>
+
+    <div class="sheet__foot">
+      <button type="button" class="btn btn--ghost" data-confirm-cancel>Cancel</button>
+      <button type="button" class="btn btn--success" data-confirm-accept>Submit $1,005,900 order</button>
+    </div>
+  </div>
+</div>
+
+<!-- ==================== COMMAND PALETTE ==================== -->
+<div class="palette-backdrop" id="palette" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="palette__search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input class="palette__input" type="text" placeholder="Search symbols, pages, actions…"
+             aria-label="Search symbols, pages and actions" autocomplete="off" spellcheck="false" />
+      <span class="kbd">Esc</span>
+    </div>
+    <div class="palette__results" role="listbox" aria-label="Results"></div>
+    <div class="palette__foot">
+      <span><span class="kbd">↑↓</span> navigate</span>
+      <span><span class="kbd">↵</span> open</span>
+      <span><span class="kbd">G</span> then a key to jump</span>
+    </div>
+  </div>
+</div>
+
+<script src="assets/harmony.js"></script>
+</body>
+</html>

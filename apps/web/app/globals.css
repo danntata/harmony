@@ -1,49 +1,50 @@
-@import "tailwindcss";
+/* ============================================================================
+   Application-level bridge.
 
-/* Default-tenant theme tokens. Per-tenant values will be injected by the
-   root layout from tenant_branding.theme_tokens (docs/04 §4.4). */
+   Tailwind was removed here: harmony.css carries tokens, components AND a
+   utility layer (374 classes), so a second utility system would only create
+   two ways to express the same thing.
+
+   Load order is fixed in layout.tsx:
+       harmony.css  →  harmony-material.css  →  globals.css
+
+   This file must never redeclare a Harmony token. The previous version
+   defined --border, --gain and --loss with light-theme values; loaded last,
+   those would have silently overridden the design system.
+
+   MIGRATION NOTE (delete when every surface is ported): pages still carrying
+   Tailwind class names render unstyled until rebuilt in Harmony markup. That
+   is expected on this branch and is not a regression.
+   ========================================================================= */
+
+/* ---- Self-hosted faces ---------------------------------------------------
+   The ONE intentional token override in this file. harmony.css names the
+   families as string literals ('Inter', 'Cormorant Garamond', 'JetBrains
+   Mono') because the mockup loaded them from Google. next/font hashes the
+   real family names at build time and exposes them as the variables below,
+   so the three roles are re-pointed at the self-hosted faces here. Fallback
+   stacks are preserved exactly as the design system declared them.        */
+
 :root {
-  --ground: #f7f6f1;
-  --glass: rgba(255, 255, 255, 0.6);
-  --border: rgba(22, 40, 63, 0.12);
-  --ink: #16283f;
-  --ink-2: #4a5e74;
-  --ink-3: #8494a6;
-  --steel: #4a6b8a;
-  --gold: #b08a3e;
-  --gain: #2e7d5b;
-  --loss: #a63d40;
-  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-sans: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    system-ui, sans-serif;
+  --font-serif: var(--font-cormorant), "Iowan Old Style", Georgia, serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #0b131f;
-    --glass: rgba(23, 34, 50, 0.62);
-    --border: rgba(199, 214, 230, 0.14);
-    --ink: #e8e6df;
-    --ink-2: #a9b6c5;
-    --ink-3: #6c7c8f;
-    --steel: #7fa3c4;
-    --gold: #c9a45c;
-    --gain: #5cad8a;
-    --loss: #c9797b;
-  }
+/* ---- Focus visibility ----------------------------------------------------
+   Harmony sets focus styling per component; this is the backstop so anything
+   missed still shows a visible ring. Never remove without a replacement.   */
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
-body {
-  background: var(--ground);
-  color: var(--ink);
-}
-
-.glass {
-  background: var(--glass);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-}
-
-.font-display {
-  font-family: var(--font-display);
-}
+/* ---- White-label bridge --------------------------------------------------
+   TODO (shell rebuild): tenant branding currently injects legacy token names
+   (--ground, --ink, --steel, --gold) from tenant_settings.theme_tokens. Those
+   names no longer exist. The injection in layout.tsx must be remapped onto
+   Harmony's semantic tokens (--bg, --text, --accent …) so stored tenant
+   palettes keep working without a data migration. Tracked, not yet done —
+   until then a tenant's custom palette is inert rather than wrong.        */

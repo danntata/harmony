@@ -1,0 +1,333 @@
+/*! ===========================================================================
+    HARMONY OS — MATERIAL LAYER
+    Loaded after harmony.css. Adds the commissioned premium treatment without
+    touching a single contrast ratio declared in the design system.
+
+    DIRECTION CONTRACT
+    THESIS  A trading desk rendered as a precision instrument. It refuses both
+            category defaults: the SaaS card-grid dashboard, and the neon-on-
+            black "AI product" with glowing edges.
+    OWN-WORLD  Glossy obsidian ground lit by one gold source above the fold;
+            chrome that floats in smoked glass; controls raised off the surface
+            by a hairline top highlight over a dual-tone shadow; and data left
+            deliberately uncoated — flat, mono, tabular, matte.
+    STORY   The principal sees what needs them, watches the agents reason,
+            reads an independent quant verdict, and gates it before it moves.
+    FIRST VIEWPORT  Glass rail left, sticky glass topbar, "Here's what needs
+            you today" over a staged-order card carrying an exposure diff;
+            the primary action sits bottom-right of that card.
+    FORM    Harmony OS — a user-pinned brief, which beats the concept roll.
+            No seed drawn; the direction was supplied by the client.
+
+    RULE OBSERVED THROUGHOUT: gloss and glass are applied to things you touch
+    and things that float. They are never applied to things you read numbers
+    from. Tables, heatmaps, charts, meters and donuts stay matte on purpose.
+    ========================================================================= */
+
+:root {
+  /* ---- Material tokens --------------------------------------------------- */
+
+  /* Obsidian ground. --bg stays the contrast reference; these only describe
+     the lit gradient painted behind it. */
+  --ob-high:      #12161D;   /* where the light lands, top-centre */
+  --ob-mid:       #0B0E13;
+  --ob-low:       #06080B;   /* far edges, under the vignette */
+  --ob-light:     rgba(217, 179, 108, 0.055);  /* the single gold source */
+
+  /* Glass — chrome that floats above content. */
+  --glass-bg:     color-mix(in srgb, var(--surface) 74%, transparent);
+  --glass-bg-2:   color-mix(in srgb, var(--surface-2) 78%, transparent);
+  --glass-blur:   blur(22px) saturate(150%);
+  --glass-edge:   inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  /* Neumorphic depth — minimal by design. A light top edge plus a real
+     offset shadow. Never the mushy monochrome kind: that flattens contrast,
+     which this product cannot afford. */
+  --neu-raised:
+    0 1px 1px rgba(0, 0, 0, 0.5),
+    0 2px 6px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --neu-raised-hi:
+    0 2px 4px rgba(0, 0, 0, 0.5),
+    0 6px 16px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --neu-pressed:
+    inset 0 2px 4px rgba(0, 0, 0, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+
+  /* Specular sheen laid over raised surfaces. */
+  --sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.038) 0%,
+    rgba(255, 255, 255, 0.012) 16%,
+    rgba(255, 255, 255, 0) 44%
+  );
+}
+
+/* ==========================================================================
+   1. THE GLOSSY GROUND
+   A single light source above the fold, falling off into a vignette. Painted
+   on <body> and fixed, so scrolling reveals depth instead of a moving band.
+   ========================================================================== */
+
+body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(140% 80% at 50% -18%, var(--ob-light) 0%, transparent 56%),
+    radial-gradient(110% 130% at 50% -5%, var(--ob-high) 0%, var(--ob-mid) 40%, var(--ob-low) 100%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+/* Vignette. Sits above the ground, below every surface. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(125% 95% at 50% 0%, transparent 38%, rgba(0, 0, 0, 0.5) 100%);
+}
+
+.app {
+  position: relative;
+  z-index: 1;
+}
+
+/* ==========================================================================
+   2. GLASS — chrome that floats
+   Applied only where an element genuinely sits above scrolling content. This
+   is the effect doing a job, not blur used as decoration.
+   ========================================================================== */
+
+.rail,
+.topbar,
+.palette,
+.sheet,
+.toast {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-edge);
+}
+
+.rail {
+  border-right: 1px solid var(--border);
+  box-shadow: var(--glass-edge), 1px 0 0 rgba(0, 0, 0, 0.4);
+}
+
+.topbar {
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--glass-edge), 0 1px 0 rgba(0, 0, 0, 0.4);
+}
+
+.palette,
+.sheet {
+  background: var(--glass-bg-2);
+  box-shadow: var(--shadow-xl), var(--glass-edge);
+  border: 1px solid var(--border-strong);
+}
+
+/* Backdrops behind overlays get their own light dimming + blur. */
+.palette-backdrop,
+.sheet-backdrop {
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  background: rgba(4, 5, 7, 0.62);
+}
+
+/* Where backdrop-filter is unsupported, fall back to an opaque surface so the
+   chrome never becomes unreadable over scrolling content. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .rail,
+  .topbar,
+  .palette,
+  .sheet,
+  .toast {
+    background: var(--surface);
+  }
+}
+
+/* ==========================================================================
+   3. RAISED SURFACES — cards
+   A card catches the light along its top edge. The sheen is a sub-4% overlay:
+   enough to read as a material, far too slight to move any text ratio.
+   ========================================================================== */
+
+.card {
+  background-image: var(--sheen);
+  box-shadow: var(--shadow-md), var(--inner-hi);
+}
+
+.card--raised {
+  box-shadow: var(--shadow-lg), var(--glass-edge);
+}
+
+/* Recessed wells read as cut into the ground, not floating on it. */
+.card--inset {
+  background-image: none;
+  box-shadow: var(--neu-pressed);
+}
+
+.card--interactive {
+  transition:
+    transform var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.card--interactive:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-lg), var(--glass-edge);
+}
+
+/* ==========================================================================
+   4. NEUMORPHIC CONTROLS — things you touch
+   Raised by a hairline top highlight over a genuine offset shadow; pressed
+   states invert into the surface. Contrast of the label is never altered.
+   ========================================================================== */
+
+.btn,
+.chip,
+.field,
+.segmented,
+.kbd {
+  box-shadow: var(--neu-raised);
+}
+
+.btn:hover:not(:disabled) {
+  box-shadow: var(--neu-raised-hi);
+}
+
+.btn:active:not(:disabled),
+.chip[aria-pressed="true"],
+.segmented__btn[aria-pressed="true"] {
+  box-shadow: var(--neu-pressed);
+}
+
+/* The segmented track is a well; its selected thumb rises out of it. */
+.segmented {
+  box-shadow: var(--neu-pressed);
+}
+
+.segmented__btn {
+  box-shadow: none;
+}
+
+.segmented__btn[aria-pressed="true"] {
+  background: var(--surface-3);
+  box-shadow: var(--neu-raised);
+}
+
+/* Primary action carries the gold light, so it gets a warm edge rather than a
+   white one — a white highlight on gold reads as a smudge. */
+.btn--primary {
+  background-image: var(--sheen);
+  box-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn--ghost {
+  box-shadow: none;
+}
+
+.btn--ghost:hover:not(:disabled) {
+  box-shadow: var(--neu-raised);
+}
+
+/* Inputs are recessed — you type into them, so they read as wells. */
+.field,
+.composer {
+  box-shadow: var(--neu-pressed);
+}
+
+.field:focus-within,
+.composer:focus-within {
+  box-shadow: var(--neu-pressed), 0 0 0 2px var(--accent-line);
+}
+
+/* ==========================================================================
+   5. MATTE DATA — things you read numbers from
+   Explicitly stripped of every treatment above. A figure a principal acts on
+   must have hard edges. This block is the reason the rest of the file is safe.
+   ========================================================================== */
+
+.table,
+.table th,
+.table td,
+.heatmap,
+.heatmap__cell,
+.chart,
+.meter,
+.meter__fill,
+.donut,
+.scale,
+.dl,
+.diff {
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+/* A card whose whole job is holding a data surface drops its sheen too. */
+.card--flush {
+  background-image: none;
+}
+
+/* Utility escape hatch for any future data surface. */
+.matte,
+.matte * {
+  background-image: none;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* ==========================================================================
+   6. ACCESSIBILITY GUARDS
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .card--interactive,
+  .card--interactive:hover {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* In forced-colours mode every decorative material is removed so the user's
+   own palette governs completely. */
+@media (forced-colors: active) {
+  body,
+  body::before {
+    background: Canvas;
+  }
+
+  .rail,
+  .topbar,
+  .palette,
+  .sheet,
+  .toast,
+  .card,
+  .btn,
+  .chip,
+  .field,
+  .segmented,
+  .kbd {
+    background-image: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+    border: 1px solid CanvasText;
+  }
+}
+
+@media print {
+  body,
+  body::before {
+    background: #fff;
+  }
+}
