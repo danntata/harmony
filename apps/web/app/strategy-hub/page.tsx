@@ -1,317 +1,423 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import Disclaimer from "../../components/Disclaimer";
 import { authFetch, getToken } from "../../lib/auth";
+import { relTime } from "../../lib/format";
 
-/** SIH-A: the one door. Paste a strategy or upload a document / Pine / image;
- *  Harmony extracts it into a structured, editable StrategySpec. The scanner
- *  (SIH-B) will consume these to find markets that fit the edge. */
+/* Strategy Studio — describe a strategy in plain English and refine it in
+   conversation. Each turn re-extracts the accumulated description, so "make
+   the stop tighter" changes the same strategy rather than starting a new one.
 
-type Concepts = {
-  levels: string[]; sessions: string[]; entries: string[];
-  indicators: string[]; classes: string[];
+   Absorbs the former Strategy Hub (saved specs) and Lab (backtests) as tabs:
+   they are the same object at three stages — described, saved, tested. */
+
+type Turn = { role: "user" | "agent"; body: string; spec: Spec | null; at: string };
+type Spec = Record<string, unknown>;
+type Conversation = {
+  id: string; title: string; turns: Turn[]; spec: Spec;
+  spec_id: string | null; created_at: string; updated_at: string;
+};
+type SavedSpec = {
+  id: string; title: string; summary: string; needs_review: boolean;
+  version: number; created_at: string;
 };
 
-type Spec = {
-  id?: string; title: string; source_kind: string; summary: string;
-  key_levels: string[]; entry_logic: string; confirmation: string | null;
-  direction_bias: string | null; applicable_classes: string[];
-  applicable_sessions: string[]; rr_target: number | null;
-  extraction_confidence: number | null; needs_review: boolean;
-  version?: number;
-};
+const SUGGESTIONS = [
+  "Buy gold on a 20-period breakout, 4h, with a 6% stop",
+  "Short EURUSD into London when the Asian range breaks down",
+  "Mean reversion on NVDA after three consecutive down days",
+  "Only trade the New York session, 2R minimum",
+];
 
-const CLASS_LABELS: Record<string, string> = {
-  fx: "Forex", metal: "Metals", index: "Indices", crypto: "Crypto",
-  equity: "Equities", option: "Options",
-};
+const TABS = ["studio", "saved"] as const;
+type Tab = (typeof TABS)[number];
 
-function Chips({ items, label }: { items: string[]; label: string }) {
-  if (!items?.length) return null;
+function SpecSheet({ spec }: { spec: Spec }) {
+  const rows: [string, string][] = [];
+  const push = (k: string, v: unknown) => {
+    if (v == null || v === "" || (Array.isArray(v) && v.length === 0)) return;
+    rows.push([k, Array.isArray(v) ? v.join(", ") : String(v)]);
+  };
+  push("Entry logic", spec.entry_logic);
+  push("Confirmation", spec.confirmation);
+  push("Direction bias", spec.direction_bias);
+  push("Asset classes", spec.applicable_classes);
+  push("Sessions", spec.applicable_sessions);
+  push("R target", spec.rr_target);
+  push("Key levels", (spec.key_levels as unknown[])?.length);
+  push("Extraction", spec.extraction_mode);
+
+  if (rows.length === 0) {
+    return (
+      <p className="t-sm dim">
+        Nothing concrete extracted yet — describe entries, exits or sessions.
+      </p>
+    );
+  }
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <span className="text-[10px] uppercase tracking-wider" style={{ color: "var(--ink-3)" }}>{label}</span>
-      {items.map((i) => (
-        <span key={i} className="rounded-full px-2 py-0.5 text-[10px] font-mono"
-              style={{ background: "color-mix(in srgb, var(--steel) 12%, transparent)", color: "var(--ink-1)" }}>
-          {CLASS_LABELS[i] ?? i.replaceAll("_", " ")}
-        </span>
+    <dl className="dl">
+      {rows.map(([k, v]) => (
+        <div className="dl__row" key={k}>
+          <dt>{k}</dt>
+          <dd className="num">{v}</dd>
+        </div>
       ))}
-    </div>
+    </dl>
   );
 }
 
-export default function StrategyHubPage() {
+export default function StrategyStudio() {
   const router = useRouter();
-  const [text, setText] = useState("");
-  const [filename, setFilename] = useState("strategy.txt");
-  const [fileB64, setFileB64] = useState<string | null>(null);
-  const [sourceKind, setSourceKind] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Spec | null>(null);
-  const [concepts, setConcepts] = useState<Concepts | null>(null);
-  const [warnings, setWarnings] = useState<string[]>([]);
-  const [specs, setSpecs] = useState<Spec[]>([]);
+  const [tab, setTab] = useState<Tab>("studio");
+  const [convos, setConvos] = useState<Conversation[] | null>(null);
+  const [active, setActive] = useState<Conversation | null>(null);
+  const [specs, setSpecs] = useState<SavedSpec[] | null>(null);
+  const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const [scan, setScan] = useState<{
-    id: string; spec_title: string; status: string;
-    progress_done: number; progress_total: number;
-    results: { ticker: string; asset_class: string; score: number; reasons: string[]; at_levels: string[] }[] | null;
-    error: string | null;
-  } | null>(null);
-  const [scanning, setScanning] = useState<string | null>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
-    authFetch("/v1/strategy-hub/specs").then((r) => r.json())
-      .then((d) => setSpecs(d.items ?? [])).catch(() => {});
+    authFetch("/v1/strategy-hub/conversations")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => {
+        setConvos(d.items ?? []);
+        setActive((cur) => cur ?? (d.items ?? [])[0] ?? null);
+      })
+      .catch(() => setConvos([]));
+    authFetch("/v1/strategy-hub/specs")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setSpecs(d.items ?? []))
+      .catch(() => setSpecs([]));
   }, []);
+
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
     load();
   }, [load, router]);
 
-  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  useEffect(() => {
+    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight });
+  }, [active]);
+
+  async function send(e?: React.FormEvent) {
+    e?.preventDefault();
+    const text = draft.trim();
+    if (!text || busy) return;
+    setBusy(true);
     setError(null);
-    if (f.size > 8 * 1024 * 1024) { setError("file too large (8 MB max)"); return; }
-    const buf = await f.arrayBuffer();
-    const b64 = btoa(String.fromCharCode(...new Uint8Array(buf)));
-    setFileB64(b64); setFilename(f.name); setText(""); setSourceKind(null);
-  }
-
-  function body(overrides?: Record<string, unknown>) {
-    return {
-      ...(fileB64 ? { file_b64: fileB64 } : { text }),
-      filename, source_kind: sourceKind,
-      title: draft?.title, ...(overrides ? { overrides } : {}),
-    };
-  }
-
-  async function preview() {
-    setBusy(true); setError(null); setSaved(null);
-    const res = await authFetch("/v1/strategy-hub/preview", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body()),
-    });
-    const b = await res.json();
-    setBusy(false);
-    if (!res.ok) { setError(typeof b.detail === "string" ? b.detail : "could not read that"); return; }
-    setDraft(b.draft_spec); setConcepts(b.concepts); setWarnings(b.warnings ?? []);
-  }
-
-  async function save() {
-    if (!draft) return;
-    setBusy(true); setError(null);
-    // persist with any edits the user made to the draft
-    const overrides = {
-      title: draft.title, summary: draft.summary, key_levels: draft.key_levels,
-      entry_logic: draft.entry_logic, direction_bias: draft.direction_bias,
-      applicable_classes: draft.applicable_classes,
-      applicable_sessions: draft.applicable_sessions, rr_target: draft.rr_target,
-      needs_review: false,
-    };
-    const res = await authFetch("/v1/strategy-hub/specs", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body(overrides)),
-    });
-    const b = await res.json();
-    setBusy(false);
-    if (!res.ok) { setError(typeof b.detail === "string" ? b.detail : "save failed"); return; }
-    setSaved(b.title); setDraft(null); setConcepts(null); setText(""); setFileB64(null);
-    load();
-  }
-
-  async function remove(id: string) {
-    await authFetch(`/v1/strategy-hub/specs/${id}`, { method: "DELETE" });
-    load();
-  }
-
-  async function runScan(specId: string) {
-    setScanning(specId); setScan(null); setError(null);
-    const res = await authFetch("/v1/scans", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ spec_id: specId }),
-    });
-    const b = await res.json();
-    if (!res.ok) { setScanning(null); setError(typeof b.detail === "string" ? b.detail : "scan failed"); return; }
-    // poll the scan row until terminal, rendering the live leaderboard
-    const id = b.id;
-    for (let i = 0; i < 60; i++) {
-      const r = await authFetch(`/v1/scans/${id}`).then((x) => x.json());
-      setScan(r);
-      if (r.status === "completed" || r.status === "failed") break;
-      await new Promise((res2) => setTimeout(res2, 1500));
+    setSaved(null);
+    try {
+      const url = active
+        ? `/v1/strategy-hub/conversations/${active.id}/turns`
+        : "/v1/strategy-hub/conversations";
+      const res = await authFetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        throw new Error(b.detail ?? `The desk could not read that (${res.status}).`);
+      }
+      const convo: Conversation = await res.json();
+      setActive(convo);
+      setDraft("");
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Request failed");
+    } finally {
+      setBusy(false);
     }
-    setScanning(null);
+  }
+
+  async function saveSpec() {
+    if (!active) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await authFetch(`/v1/strategy-hub/conversations/${active.id}/save`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        throw new Error(b.detail ?? "Could not save this draft.");
+      }
+      setSaved("Saved. The scanner can now use this strategy.");
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Save failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startNew() {
+    setActive(null);
+    setDraft("");
+    setSaved(null);
+    setError(null);
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="glass px-5 py-3">
-        <h1 className="font-display text-2xl">Strategy Hub</h1>
-        <p className="text-xs" style={{ color: "var(--ink-3)" }}>
-          Bring your edge — a document, a Pine script, a screenshot, or just
-          paste it. Harmony extracts it into a structured strategy you can
-          review, then scan the market for instruments that fit it.
-        </p>
+    <>
+      <div className="page-head">
+        <div>
+          <p className="label">Intelligence</p>
+          <h1 className="page-head__title mt-1">Strategy Studio</h1>
+          <p className="page-head__sub">
+            Describe a strategy in plain English. The desk reads it back, you
+            correct it, and it becomes something the scanner can run.
+          </p>
+        </div>
+        <div className="page-head__actions">
+          <div className="segmented" role="group" aria-label="View">
+            {TABS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                className="segmented__btn"
+                aria-pressed={tab === t}
+                onClick={() => setTab(t)}
+              >
+                {t === "studio" ? "Studio" : `Saved${specs?.length ? ` (${specs.length})` : ""}`}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
-      {/* input */}
-      <section className="glass flex flex-col gap-3 p-5">
-        <textarea
-          value={text}
-          onChange={(e) => { setText(e.target.value); setFileB64(null); }}
-          placeholder="Paste a strategy, a Pine script, or your notes…"
-          className="glass min-h-[120px] w-full rounded-xl p-3 font-mono text-xs"
-          style={{ border: "1px solid var(--border)", background: "transparent" }}
-        />
-        <div className="flex flex-wrap items-center gap-3">
-          <input type="file" accept=".pdf,.docx,.md,.txt,.pine,.png,.jpg,.jpeg,.webp"
-                 onChange={onFile} className="text-xs" aria-label="Upload strategy file" />
-          <button type="button" onClick={preview} disabled={busy || (!text && !fileB64)}
-            className="ml-auto rounded-xl px-4 py-1.5 text-sm font-semibold disabled:opacity-50"
-            style={{ background: "var(--steel)", color: "var(--ground)" }}>
-            {busy ? "Reading…" : "Extract strategy"}
-          </button>
-        </div>
-        {fileB64 && <span className="text-xs" style={{ color: "var(--ink-2)" }}>📎 {filename}</span>}
-        {error && <span className="text-xs" style={{ color: "var(--loss)" }}>{error}</span>}
-        {saved && <span className="text-xs" style={{ color: "var(--gain)" }}>Saved “{saved}”.</span>}
-      </section>
-
-      {/* draft spec — editable review before saving */}
-      {draft && (
-        <section className="glass flex flex-col gap-3 p-5">
-          <div className="flex items-center gap-2">
-            <input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              className="glass flex-1 rounded-lg px-3 py-1.5 text-sm font-semibold"
-              style={{ border: "1px solid var(--border)", background: "transparent" }} />
-            <span className="rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wider"
-              style={draft.needs_review
-                ? { color: "var(--gold)", background: "color-mix(in srgb, var(--gold) 14%, transparent)" }
-                : { color: "var(--gain)", background: "color-mix(in srgb, var(--gain) 12%, transparent)" }}>
-              {draft.needs_review ? "REVIEW ME" : "LOOKS GOOD"}
-            </span>
-            <span className="font-mono text-xs" style={{ color: "var(--ink-3)" }}>
-              {draft.extraction_confidence != null ? `${Math.round(draft.extraction_confidence * 100)}% confident` : ""}
-            </span>
-          </div>
-          <p className="text-sm" style={{ color: "var(--ink-2)" }}>{draft.summary}</p>
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            <Chips items={draft.key_levels} label="Key levels" />
-            <Chips items={draft.applicable_classes} label="Markets" />
-            <Chips items={draft.applicable_sessions} label="Sessions" />
-            <Chips items={[draft.entry_logic, draft.confirmation ?? "", draft.direction_bias ?? ""].filter(Boolean)} label="Logic" />
-          </div>
-          <div className="flex flex-wrap items-center gap-4 font-mono text-xs" style={{ color: "var(--ink-2)" }}>
-            {draft.rr_target != null && <span>target {draft.rr_target}R</span>}
-            <span style={{ color: "var(--ink-3)" }}>source: {draft.source_kind}</span>
-          </div>
-          <p className="text-[10px]" style={{ color: "var(--ink-3)" }}>
-            Correct anything the extractor got wrong (title above), then save.
-            {concepts && !Object.values(concepts).some((v) => v.length)
-              ? " ⚠ No recognized concepts — this strategy is sparse."
-              : ""}
-            {warnings.map((w) => ` · ${w}`)}
-          </p>
-          <button type="button" onClick={save} disabled={busy}
-            className="self-start rounded-xl px-4 py-1.5 text-sm font-semibold disabled:opacity-50"
-            style={{ background: "var(--gold)", color: "var(--ground)" }}>
-            Save strategy
-          </button>
-        </section>
-      )}
-
-      {/* saved specs */}
-      {specs.length > 0 && (
-        <section className="glass flex flex-col gap-2 p-5">
-          <h2 className="text-sm font-semibold">Your strategies</h2>
-          {specs.map((s) => (
-            <div key={s.id} className="flex items-center gap-3 rounded-xl p-3"
-                 style={{ background: "color-mix(in srgb, var(--steel) 6%, transparent)" }}>
-              <div className="flex flex-col">
-                <span className="text-sm font-semibold">{s.title}</span>
-                <span className="text-[11px]" style={{ color: "var(--ink-3)" }}>
-                  {s.entry_logic.replaceAll("_", " ")} · {s.applicable_classes.map((c) => CLASS_LABELS[c] ?? c).join(", ")}
-                  {s.rr_target != null ? ` · ${s.rr_target}R` : ""}
-                </span>
-              </div>
-              {s.needs_review && (
-                <span className="rounded-full px-2 py-0.5 text-[9px] font-bold tracking-wider"
-                      style={{ color: "var(--gold)", background: "color-mix(in srgb, var(--gold) 14%, transparent)" }}>
-                  REVIEW
-                </span>
-              )}
-              <button type="button" onClick={() => runScan(s.id!)} disabled={!!scanning}
-                className="ml-auto rounded-lg px-3 py-1 text-xs font-semibold disabled:opacity-50"
-                style={{ background: "color-mix(in srgb, var(--steel) 22%, transparent)", color: "var(--ink-1)" }}>
-                {scanning === s.id ? "Scanning…" : "Scan market"}
-              </button>
-              <button type="button" onClick={() => remove(s.id!)} aria-label={`Delete ${s.title}`}
-                      style={{ color: "var(--loss)" }}>✕</button>
+      {tab === "studio" ? (
+        <>
+          {/* ---------- Composer ---------- */}
+          <section className="card card--accent" aria-labelledby="composer-h">
+            <div className="card__head">
+              <h2 className="card__title" id="composer-h">
+                {active ? "Refine it" : "Describe a strategy"}
+              </h2>
+              {active ? (
+                <button type="button" className="btn btn--ghost btn--sm" onClick={startNew}>
+                  Start a new one
+                </button>
+              ) : null}
             </div>
-          ))}
-        </section>
-      )}
 
-      {/* scan leaderboard */}
-      {scan && (
-        <section className="glass flex flex-col gap-2 p-5">
-          <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold">Market scan · {scan.spec_title}</h2>
-            <span className="font-mono text-xs" style={{ color: "var(--ink-3)" }}>
-              {scan.status === "running"
-                ? `scanning ${scan.progress_done}/${scan.progress_total}…`
-                : scan.status === "failed" ? `failed: ${scan.error}`
-                : `${scan.results?.length ?? 0} markets ranked`}
-            </span>
-            {scan.status === "completed" && (
-              <a href={`/mission-control/${scan.id}`} className="ml-auto text-xs font-semibold underline"
-                 style={{ color: "var(--gold)" }}>
-                Open in Mission Control → debate the top 5
-              </a>
-            )}
-          </div>
-          {scan.results && scan.results.length > 0 && (
-            <div className="flex flex-col gap-1.5">
-              {scan.results.slice(0, 12).map((m, i) => (
-                <div key={m.ticker} className="flex items-center gap-3 rounded-xl p-2.5"
-                     style={{ background: i < 5 ? "color-mix(in srgb, var(--gold) 8%, transparent)" : "color-mix(in srgb, var(--steel) 6%, transparent)" }}>
-                  <span className="w-6 text-center font-mono text-xs" style={{ color: "var(--ink-3)" }}>{i + 1}</span>
-                  <a href={`/research/${m.ticker}`} className="font-mono text-sm font-bold hover:underline w-20">{m.ticker}</a>
-                  {/* fit meter */}
-                  <div className="h-2 flex-1 overflow-hidden rounded-full" style={{ background: "var(--border)" }}>
-                    <div className="h-full rounded-full"
-                         style={{ width: `${Math.min(100, m.score)}%`,
-                                  background: m.score >= 65 ? "var(--gain)" : m.score >= 40 ? "var(--gold)" : "var(--loss)" }} />
-                  </div>
-                  <span className="w-10 text-right font-mono text-sm">{Math.round(m.score)}</span>
-                  <span className="hidden w-64 truncate text-[10px] md:block" style={{ color: "var(--ink-3)" }}
-                        title={m.reasons.join(" · ")}>
-                    {m.reasons[0] ?? "—"}
-                  </span>
-                  {i < 5 && (
-                    <span className="rounded-full px-2 py-0.5 text-[9px] font-bold tracking-wider"
-                          style={{ color: "var(--gold)", background: "color-mix(in srgb, var(--gold) 16%, transparent)" }}>
-                      TOP 5
-                    </span>
+            <form className="composer" onSubmit={send}>
+              <textarea
+                className="composer__input"
+                rows={3}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") send();
+                }}
+                placeholder={
+                  active
+                    ? "Tighten the stop to 4%. Only trade London."
+                    : "Buy gold on a 20-period breakout, 4h, with a 6% stop…"
+                }
+                aria-label="Describe or refine the strategy"
+              />
+              <div className="composer__foot">
+                <span className="t-2xs dim">
+                  <span className="kbd">⌘</span> <span className="kbd">↵</span> to send
+                </span>
+                <button
+                  type="submit"
+                  className="btn btn--primary btn--sm"
+                  disabled={busy || !draft.trim()}
+                >
+                  {busy ? "Reading…" : active ? "Refine" : "Interpret"}
+                </button>
+              </div>
+            </form>
+
+            {!active ? (
+              <div className="row row--wrap gap-2 mt-3">
+                {SUGGESTIONS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className="chip"
+                    onClick={() => setDraft(s)}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {error ? (
+              <p className="t-sm mt-3">
+                <span className="pill pill--loss">Not read</span>{" "}
+                <span className="muted">{error}</span>
+              </p>
+            ) : null}
+            {saved ? (
+              <p className="t-sm mt-3">
+                <span className="pill pill--gain">Saved</span>{" "}
+                <span className="muted">{saved}</span>
+              </p>
+            ) : null}
+          </section>
+
+          {/* ---------- Conversation + spec ---------- */}
+          {active ? (
+            <section className="grid g-12" aria-label="Conversation and draft">
+              <div className="card col-7">
+                <div className="card__head">
+                  <h2 className="card__title">Conversation</h2>
+                  <span className="t-2xs dim">{relTime(active.updated_at)}</span>
+                </div>
+                <div
+                  ref={threadRef}
+                  className="thread scroll-y max-h-72"
+                >
+                  {active.turns.map((t, i) => (
+                    <div key={i} className={`msg ${t.role === "user" ? "msg--user" : "msg--agent"}`}>
+                      <span className="msg__avatar" aria-hidden="true">
+                        {t.role === "user" ? "You"[0] : "H"}
+                      </span>
+                      <div className="msg__bubble">
+                        <p className="msg__meta">
+                          {t.role === "user" ? "You" : "Harmony"} · {relTime(t.at)}
+                        </p>
+                        <p className="msg__text">{t.body}</p>
+                      </div>
+                    </div>
+                  ))}
+                  {busy ? (
+                    <div className="msg msg--agent">
+                      <span className="msg__avatar" aria-hidden="true">H</span>
+                      <div className="msg__bubble">
+                        <span className="thinking" aria-label="Reading">
+                          <span /><span /><span />
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="card col-5">
+                <div className="card__head">
+                  <h2 className="card__title">The draft</h2>
+                  {active.spec_id ? (
+                    <span className="pill pill--gain">Saved</span>
+                  ) : (
+                    <span className="pill pill--outline">Unsaved</span>
                   )}
                 </div>
-              ))}
-              <p className="mt-1 text-[10px]" style={{ color: "var(--ink-3)" }}>
-                The top 5 will escalate to the full multi-agent debate + validation
-                (Mission Control, next). Fit is a structural match to the strategy —
-                not a prediction.
+                <SpecSheet spec={active.spec} />
+                <div className="row gap-2 mt-4 row--wrap">
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={saveSpec}
+                    disabled={busy}
+                  >
+                    Save as strategy
+                  </button>
+                  <a className="btn btn--ghost btn--sm" href="/autonomy">
+                    Scan with it
+                  </a>
+                </div>
+                <p className="t-2xs dim mt-3">
+                  Saved strategies are marked for review — a human vets the
+                  extraction before the scanner acts on it.
+                </p>
+              </div>
+            </section>
+          ) : convos?.length ? (
+            <section className="card card--flush" aria-labelledby="prev-h">
+              <div className="card__head">
+                <h2 className="card__title" id="prev-h">Earlier conversations</h2>
+              </div>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Strategy</th>
+                      <th scope="col" className="tr">Turns</th>
+                      <th scope="col" className="tr">Updated</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {convos.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          <button
+                            type="button"
+                            className="table__sym"
+                            style={{ background: "none", border: 0, cursor: "pointer", color: "inherit" }}
+                            onClick={() => setActive(c)}
+                          >
+                            {c.title}
+                          </button>{" "}
+                          {c.spec_id ? <span className="table__sub">saved</span> : null}
+                        </td>
+                        <td className="num tr">{c.turns.length}</td>
+                        <td className="num tr">{relTime(c.updated_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          ) : null}
+        </>
+      ) : (
+        /* ---------- Saved specs ---------- */
+        <section className="card card--flush" aria-labelledby="saved-h">
+          <div className="card__head">
+            <h2 className="card__title" id="saved-h">Saved strategies</h2>
+            <span className="t-2xs dim">the scanner runs these</span>
+          </div>
+          {specs?.length ? (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th scope="col">Strategy</th>
+                    <th scope="col">State</th>
+                    <th scope="col" className="tr">Version</th>
+                    <th scope="col" className="tr">Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {specs.map((s) => (
+                    <tr key={s.id}>
+                      <td>
+                        <span className="table__sym">{s.title}</span>{" "}
+                        <span className="table__sub truncate">{s.summary?.slice(0, 60)}</span>
+                      </td>
+                      <td>
+                        {s.needs_review ? (
+                          <span className="pill pill--warn">Needs review</span>
+                        ) : (
+                          <span className="pill pill--gain">Vetted</span>
+                        )}
+                      </td>
+                      <td className="num tr">v{s.version}</td>
+                      <td className="num tr">{relTime(s.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="empty" style={{ padding: "var(--sp-8)" }}>
+              <p className="empty__title">No saved strategies</p>
+              <p className="empty__body">
+                Describe one in the Studio and save the draft — the scanner
+                only runs strategies you have vetted.
               </p>
             </div>
           )}
         </section>
       )}
-      <Disclaimer />
-    </div>
+    </>
   );
 }

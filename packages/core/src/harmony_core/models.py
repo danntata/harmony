@@ -786,6 +786,42 @@ class FilterPreset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class StrategyConversation(Base):
+    """Multi-turn strategy refinement (Strategy Studio).
+
+    Turns are held as JSONB rather than a child table on purpose: they are
+    always read as a whole conversation, never queried across, and the whole
+    point is that turn N's meaning depends on turns 1..N-1. Each turn records
+    the spec that turn produced, so a conversation is also the audit trail of
+    how a strategy was arrived at.
+
+    turns: [{role: "user"|"agent", body: str, spec: {...}|null,
+             backtest: {...}|null, at: iso}]
+    """
+
+    __tablename__ = "strategy_conversations"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(120), default="Untitled strategy")
+    turns: Mapped[list] = mapped_column(JSONB, default=list)
+    # the current working draft — the newest turn's spec, denormalised so the
+    # list view does not have to parse every conversation's turn array
+    spec: Mapped[dict] = mapped_column(JSONB, default=dict)
+    spec_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), default=None
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class NotificationTemplate(Base):
     """Tenant override for notification copy; absent row = platform default."""
 

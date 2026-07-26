@@ -23,7 +23,7 @@ from harmony_core.ingestion import (
     get_extractor,
     ingest,
 )
-from harmony_core.models import StrategySpec, utcnow
+from harmony_core.models import StrategyConversation, StrategySpec, utcnow
 
 from ..deps import Auth, TenantSession
 
@@ -182,3 +182,177 @@ async def delete_spec(spec_id: uuid.UUID, auth: Auth, session: TenantSession):
     if spec is None or spec.user_id != auth.user_id:
         raise HTTPException(404, "strategy spec not found")
     await session.delete(spec)
+
+
+# ── Strategy Studio: multi-turn refinement ──────────────────────────────
+#
+# A conversation is an accumulating description of one strategy. Each user
+# turn is re-extracted together with everything said before it, so a later
+# instruction ("make it H4", "tighten the stop") genuinely overrides an
+# earlier one instead of producing a second unrelated spec.
+
+
+class ConversationIn(BaseModel):
+    text: str = Field(min_length=1, max_length=MAX_INGEST_BYTES)
+    title: str | None = Field(default=None, max_length=120)
+
+
+def _agent_reply(spec: dict) -> str:
+    """A plain restatement of what the desk understood. Deliberately factual:
+    this is the user's chance to catch a misreading before anything is run."""
+    bits: list[str] = []
+    # The extractor can emit a taxonomy token here rather than a direction
+    # (the stub returns "level_type"), which would read as "level_type bias".
+    # Only restate it when it is actually a direction.
+    _DIRECTIONS = {"long", "short", "both", "bullish", "bearish", "neutral"}
+    bias = str(spec.get("direction_bias") or "").lower()
+    if bias in _DIRECTIONS:
+        bits.append(f"{bias} bias")
+    if spec.get("entry_logic"):
+        bits.append(str(spec["entry_logic"]).replace("_", " "))
+    classes = spec.get("applicable_classes") or []
+    if classes:
+        bits.append("on " + ", ".join(map(str, classes)))
+    sessions = spec.get("applicable_sessions") or []
+    if sessions:
+        bits.append("during " + ", ".join(map(str, sessions)))
+    if spec.get("rr_target"):
+        bits.append(f"targeting {spec['rr_target']}R")
+    levels = spec.get("key_levels") or []
+    if levels:
+        bits.append(f"{len(levels)} key level(s)")
+    read = "; ".join(bits) if bits else "no concrete rules yet"
+    return f"Read as: {read}. Tell me what to change, or run a backtest."
+
+
+def _conversation_json(c: StrategyConversation) -> dict:
+    return {
+        "id": str(c.id),
+        "title": c.title,
+        "turns": c.turns or [],
+        "spec": c.spec or {},
+        "spec_id": str(c.spec_id) if c.spec_id else None,
+        "created_at": c.created_at.isoformat(),
+        "updated_at": c.updated_at.isoformat(),
+    }
+
+
+def _extract_from(text: str, title: str | None) -> dict:
+    out = ingest(text.encode(), "conversation.txt", "paste")
+    spec = get_extractor().extract(
+        out["text"], out["source_kind"], out["concepts"], title=title
+    )
+    return spec if isinstance(spec, dict) else dict(spec)
+
+
+@router.get("/conversations")
+async def list_conversations(auth: Auth, session: TenantSession, limit: int = 30):
+    rows = (
+        await session.execute(
+            select(StrategyConversation)
+            .where(StrategyConversation.user_id == auth.user_id)
+            .order_by(StrategyConversation.updated_at.desc())
+            .limit(min(limit, 100))
+        )
+    ).scalars().all()
+    return {"items": [_conversation_json(c) for c in rows]}
+
+
+@router.post("/conversations", status_code=201)
+async def start_conversation(body: ConversationIn, auth: Auth, session: TenantSession):
+    spec = _extract_from(body.text, body.title)
+    now = utcnow().isoformat()
+    convo = StrategyConversation(
+        tenant_id=auth.tenant_id,
+        user_id=auth.user_id,
+        title=body.title or (spec.get("title") or body.text[:60]),
+        spec=spec,
+        turns=[
+            {"role": "user", "body": body.text, "spec": None, "at": now},
+            {"role": "agent", "body": _agent_reply(spec), "spec": spec, "at": now},
+        ],
+    )
+    session.add(convo)
+    await session.flush()
+    return _conversation_json(convo)
+
+
+@router.get("/conversations/{conversation_id}")
+async def get_conversation(
+    conversation_id: uuid.UUID, auth: Auth, session: TenantSession
+):
+    c = await session.get(StrategyConversation, conversation_id)
+    if c is None or c.user_id != auth.user_id:
+        raise HTTPException(404, "conversation not found")
+    return _conversation_json(c)
+
+
+@router.post("/conversations/{conversation_id}/turns")
+async def add_turn(
+    conversation_id: uuid.UUID,
+    body: ConversationIn,
+    auth: Auth,
+    session: TenantSession,
+):
+    """Refine. The whole conversation so far is re-extracted with the new
+    instruction appended, so the result reflects the accumulated intent."""
+    c = await session.get(StrategyConversation, conversation_id)
+    if c is None or c.user_id != auth.user_id:
+        raise HTTPException(404, "conversation not found")
+
+    prior = "\n".join(t["body"] for t in (c.turns or []) if t.get("role") == "user")
+    spec = _extract_from(f"{prior}\n{body.text}".strip(), c.title)
+
+    now = utcnow().isoformat()
+    c.turns = [
+        *(c.turns or []),
+        {"role": "user", "body": body.text, "spec": None, "at": now},
+        {"role": "agent", "body": _agent_reply(spec), "spec": spec, "at": now},
+    ]
+    c.spec = spec
+    c.updated_at = utcnow()
+    await session.flush()
+    return _conversation_json(c)
+
+
+@router.post("/conversations/{conversation_id}/save", status_code=201)
+async def save_conversation_spec(
+    conversation_id: uuid.UUID, auth: Auth, session: TenantSession
+):
+    """Persist the current draft as a real StrategySpec the scanner can use."""
+    c = await session.get(StrategyConversation, conversation_id)
+    if c is None or c.user_id != auth.user_id:
+        raise HTTPException(404, "conversation not found")
+    if not c.spec:
+        raise HTTPException(422, "this conversation has produced no spec yet")
+
+    # title / summary / needs_review are set explicitly below; leaving them in
+    # the splat would be a duplicate keyword argument.
+    explicit = {"title", "summary", "needs_review"}
+    fields = {k: v for k, v in c.spec.items() if k in _EDITABLE and k not in explicit}
+    spec = StrategySpec(
+        tenant_id=auth.tenant_id,
+        user_id=auth.user_id,
+        title=c.title[:120],
+        source_kind="paste",
+        summary=str(c.spec.get("summary", ""))[:4000],
+        raw_concepts=c.spec.get("raw_concepts") or {},
+        extraction_mode=str(c.spec.get("extraction_mode", "stub")),
+        extraction_confidence=c.spec.get("extraction_confidence"),
+        needs_review=True,
+        **fields,
+    )
+    session.add(spec)
+    await session.flush()
+    c.spec_id = spec.id
+    return _serialize(spec)
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+async def delete_conversation(
+    conversation_id: uuid.UUID, auth: Auth, session: TenantSession
+):
+    c = await session.get(StrategyConversation, conversation_id)
+    if c is None or c.user_id != auth.user_id:
+        raise HTTPException(404, "conversation not found")
+    await session.delete(c)
