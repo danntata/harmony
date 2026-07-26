@@ -16,6 +16,7 @@ import io
 import json
 import math
 import os
+import re
 from datetime import date, datetime
 
 import httpx
@@ -104,6 +105,19 @@ async def fear_greed(redis) -> dict:
     }
 
 
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _valid_earnings_row(row: dict) -> bool:
+    """A calendar row is only usable with a real ticker and a real ISO date."""
+    ticker = row.get("ticker") or ""
+    return bool(
+        ticker
+        and len(ticker) <= 20
+        and _ISO_DATE.match(row.get("report_date") or "")
+    )
+
+
 async def earnings_calendar(redis, watchlist: set[str]) -> dict:
     """Alpha Vantage EARNINGS_CALENDAR (CSV, free tier). Cached 24h; degrades
     to an empty list with a note when the key is missing or throttled."""
@@ -125,16 +139,26 @@ async def earnings_calendar(redis, watchlist: set[str]) -> dict:
                     )
                 if res.status_code == 200 and res.text.startswith("symbol"):
                     for record in csv.DictReader(io.StringIO(res.text)):
-                        rows.append({
-                            "ticker": record.get("symbol", ""),
-                            "name": record.get("name", "")[:60],
-                            "report_date": record.get("reportDate", ""),
-                        })
+                        row = {
+                            "ticker": (record.get("symbol") or "").strip(),
+                            "name": (record.get("name") or "")[:60],
+                            "report_date": (record.get("reportDate") or "").strip(),
+                        }
+                        if _valid_earnings_row(row):
+                            rows.append(row)
             except Exception:  # noqa: BLE001 — calendar is best-effort
                 rows = []
         await redis.set(cache_key, json.dumps(rows), ex=EARNINGS_CACHE_TTL)
 
+    # Validate on read as well as on write: a cache entry written by an older
+    # build (or a throttle response that slipped the guard) must never reach a
+    # surface. This is not paranoia — a rate-limit body once cached as
+    # {"ticker":"I","name":"n","report_date":"f"} and rendered as a catalyst.
+    rows = [r for r in rows if _valid_earnings_row(r)]
+
     today = date.today().isoformat()
+    # Lexical comparison is safe only because every row is now a real
+    # ISO date; unvalidated text sorts ABOVE digits and would rank first.
     upcoming = [r for r in rows if r["report_date"] >= today]
     upcoming.sort(key=lambda r: r["report_date"])
     on_watchlist = [r for r in upcoming if r["ticker"] in watchlist][:10]
