@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authFetch, getToken } from "../../lib/auth";
 import { relTime } from "../../lib/format";
+import Tearsheet, { type BacktestResult } from "../../components/harmony/Tearsheet";
 
 /* Strategy Studio — describe a strategy in plain English and refine it in
    conversation. Each turn re-extracts the accumulated description, so "make
@@ -29,6 +30,12 @@ const SUGGESTIONS = [
   "Mean reversion on NVDA after three consecutive down days",
   "Only trade the New York session, 2R minimum",
 ];
+
+type Backtest = {
+  id: string; strategy_name: string | null; status: string; progress: number;
+  estimated_cost_usd: number | null; error: string | null;
+  created_at: string; result?: BacktestResult;
+};
 
 const TABS = ["studio", "saved"] as const;
 type Tab = (typeof TABS)[number];
@@ -79,6 +86,13 @@ export default function StrategyStudio() {
   const [saved, setSaved] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement>(null);
 
+  // Backtest — the tearsheet the mockup shows needs a real run behind it.
+  const [instruments, setInstruments] = useState("");
+  const [bt, setBt] = useState<Backtest | null>(null);
+  const [bts, setBts] = useState<Backtest[]>([]);
+  const [estimate, setEstimate] = useState<{ engine_runs: number; estimated_cost_usd: number; over_ceiling: boolean; ceiling_usd: number } | null>(null);
+  const [btBusy, setBtBusy] = useState(false);
+
   const load = useCallback(() => {
     authFetch("/v1/strategy-hub/conversations")
       .then((r) => (r.ok ? r.json() : { items: [] }))
@@ -91,6 +105,19 @@ export default function StrategyStudio() {
       .then((r) => (r.ok ? r.json() : { items: [] }))
       .then((d) => setSpecs(d.items ?? []))
       .catch(() => setSpecs([]));
+    authFetch("/v1/lab/backtests")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setBts(d.items ?? []))
+      .catch(() => {});
+    // Seed the instrument set from the watchlist — the desk already knows
+    // what this principal follows, so make them type as little as possible.
+    authFetch("/v1/watchlist")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => {
+        const t = (d.items ?? []).map((i: { ticker: string }) => i.ticker).slice(0, 8);
+        if (t.length) setInstruments((cur) => cur || t.join(", "));
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -152,6 +179,91 @@ export default function StrategyStudio() {
     } finally {
       setBusy(false);
     }
+  }
+
+  /* Backtest: the Lab's existing contract — a Strategy (tickers + cadence)
+     is what the simulator runs, so the conversation is materialised into one
+     first. Cost is always estimated and confirmed before anything executes. */
+  async function estimateRun() {
+    const tickers = instruments.split(/[,\s]+/).map((t) => t.trim().toUpperCase()).filter(Boolean);
+    if (!tickers.length || !active) return;
+    setBtBusy(true);
+    setError(null);
+    try {
+      const sres = await authFetch("/v1/lab/strategies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: active.title.slice(0, 80),
+          params: { tickers, cadence: "weekly", max_debate_rounds: 1, min_rating: 4 },
+        }),
+      });
+      if (!sres.ok) throw new Error("Could not build a runnable strategy from this draft.");
+      const strategy = await sres.json();
+
+      const eres = await authFetch("/v1/lab/backtests/estimate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ strategy_id: strategy.id }),
+      });
+      if (!eres.ok) throw new Error("Could not estimate the cost of this run.");
+      const est = await eres.json();
+      setEstimate({ ...est, strategy_id: strategy.id });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Estimate failed");
+    } finally {
+      setBtBusy(false);
+    }
+  }
+
+  async function confirmRun() {
+    const est = estimate as (typeof estimate & { strategy_id?: string }) | null;
+    if (!est?.strategy_id) return;
+    setBtBusy(true);
+    setError(null);
+    try {
+      const res = await authFetch("/v1/lab/backtests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ strategy_id: est.strategy_id, confirm_cost: true }),
+      });
+      if (!res.ok) {
+        const b = await res.json().catch(() => ({}));
+        throw new Error(b.detail ?? "The desk refused the run.");
+      }
+      const created = await res.json();
+      setEstimate(null);
+      setBt(created);
+      pollBacktest(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Run failed");
+    } finally {
+      setBtBusy(false);
+    }
+  }
+
+  function pollBacktest(id: string) {
+    const tick = async () => {
+      const r = await authFetch(`/v1/lab/backtests/${id}`);
+      if (!r.ok) return true;
+      const b: Backtest = await r.json();
+      setBt(b);
+      if (["completed", "failed"].includes(b.status)) {
+        authFetch("/v1/lab/backtests")
+          .then((x) => (x.ok ? x.json() : { items: [] }))
+          .then((d) => setBts(d.items ?? []))
+          .catch(() => {});
+        return true;
+      }
+      return false;
+    };
+    const t = setInterval(async () => { if (await tick()) clearInterval(t); }, 3000);
+    tick();
+  }
+
+  async function openBacktest(id: string) {
+    const r = await authFetch(`/v1/lab/backtests/${id}`);
+    if (r.ok) setBt(await r.json());
   }
 
   function startNew() {
@@ -265,6 +377,7 @@ export default function StrategyStudio() {
 
           {/* ---------- Conversation + spec ---------- */}
           {active ? (
+            <>
             <section className="grid g-12" aria-label="Conversation and draft">
               <div className="card col-7">
                 <div className="card__head">
@@ -328,8 +441,163 @@ export default function StrategyStudio() {
                   Saved strategies are marked for review — a human vets the
                   extraction before the scanner acts on it.
                 </p>
+
+                <div className="card__divider" />
+
+                {/* Backtest — what turns a description into evidence. */}
+                <p className="label mb-2">Test it</p>
+                <div className="field">
+                  <input
+                    className="field__input"
+                    value={instruments}
+                    onChange={(e) => setInstruments(e.target.value.toUpperCase())}
+                    placeholder="NVDA, AAPL, XAUUSD…"
+                    aria-label="Instruments to backtest"
+                  />
+                </div>
+                <p className="t-2xs dim mt-2">
+                  Weekly rebalance, conviction ≥ 4★, against the benchmark.
+                </p>
+
+                {estimate ? (
+                  <div className="card card--inset mt-3" style={{ padding: "var(--sp-3)" }}>
+                    <p className="t-sm">
+                      <span className="pill pill--warn">Confirm cost</span>{" "}
+                      <span className="muted">
+                        {estimate.engine_runs} engine runs ·{" "}
+                        <b>${estimate.estimated_cost_usd}</b> (ceiling $
+                        {estimate.ceiling_usd})
+                      </span>
+                    </p>
+                    <div className="row gap-2 mt-3">
+                      <button
+                        type="button"
+                        className="btn btn--primary btn--sm"
+                        onClick={confirmRun}
+                        disabled={btBusy || estimate.over_ceiling}
+                      >
+                        {btBusy ? "Starting…" : "Run the backtest"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--ghost btn--sm"
+                        onClick={() => setEstimate(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                    {estimate.over_ceiling ? (
+                      <p className="t-2xs mt-2" style={{ color: "var(--loss-text)" }}>
+                        Over the spend ceiling — narrow the instrument set.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn--secondary btn--sm mt-3"
+                    onClick={estimateRun}
+                    disabled={btBusy || !instruments.trim()}
+                  >
+                    {btBusy ? "Estimating…" : "Estimate a backtest"}
+                  </button>
+                )}
               </div>
             </section>
+
+            {/* ---------- Tearsheet ---------- */}
+            {bt && bt.status === "running" ? (
+              <section className="card card--inset">
+                <div className="row gap-3 row--between">
+                  <span className="label">Backtesting…</span>
+                  <span className="mono t-sm">{bt.progress}%</span>
+                </div>
+                <div className="meter mt-2" role="meter" aria-valuenow={bt.progress}
+                     aria-valuemin={0} aria-valuemax={100} aria-label="Backtest progress">
+                  <div className="meter__fill" style={{ ["--fill" as string]: bt.progress / 100 }} />
+                </div>
+              </section>
+            ) : null}
+
+            {bt && bt.status === "failed" ? (
+              <section className="card card--inset">
+                <p className="label">The backtest failed</p>
+                <p className="t-md muted mt-2">{bt.error ?? "No reason recorded."}</p>
+              </section>
+            ) : null}
+
+            {bt && bt.status === "completed" && bt.result ? (
+              <Tearsheet
+                title={bt.strategy_name ?? active.title}
+                result={bt.result}
+              />
+            ) : null}
+
+            {/* ---------- Next step ---------- */}
+            {bt?.status === "completed" ? (
+              <section className="card card--accent">
+                <p className="label label--accent">Next step</p>
+                <p className="t-md muted mt-2">
+                  Save the strategy so the scanner can run it, then watch what it
+                  produces on the Journey board before you act on anything.
+                </p>
+                <div className="row gap-2 mt-3">
+                  <button type="button" className="btn btn--primary btn--sm" onClick={saveSpec}>
+                    Save as strategy
+                  </button>
+                  <a className="btn btn--ghost btn--sm" href="/journey">Watch the pipeline</a>
+                </div>
+              </section>
+            ) : null}
+
+            {/* ---------- Recently built ---------- */}
+            {bts.length ? (
+              <section className="card card--flush">
+                <div className="card__head">
+                  <h2 className="card__title">Recently built</h2>
+                  <span className="t-2xs dim">{bts.length}</span>
+                </div>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Strategy</th>
+                        <th scope="col">State</th>
+                        <th scope="col" className="tr">Cost</th>
+                        <th scope="col" className="tr">When</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bts.slice(0, 8).map((b) => (
+                        <tr key={b.id}>
+                          <td>
+                            <button
+                              type="button"
+                              className="table__sym"
+                              style={{ background: "none", border: 0, cursor: "pointer", color: "inherit" }}
+                              onClick={() => openBacktest(b.id)}
+                            >
+                              {b.strategy_name ?? "Untitled"}
+                            </button>
+                          </td>
+                          <td>
+                            <span className={`pill pill--${
+                              b.status === "completed" ? "gain"
+                                : b.status === "failed" ? "loss" : "outline"
+                            }`}>{b.status}</span>
+                          </td>
+                          <td className="num tr">
+                            {b.estimated_cost_usd != null ? `$${b.estimated_cost_usd}` : "—"}
+                          </td>
+                          <td className="num tr">{relTime(b.created_at)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            ) : null}
+            </>
           ) : convos?.length ? (
             <section className="card card--flush" aria-labelledby="prev-h">
               <div className="card__head">
