@@ -1,9 +1,9 @@
-"""PS-C: nav dead-link crawler (the IA-pass DoD, executable).
+"""Harmony OS: nav dead-link crawler (executable IA contract).
 
-Parses every static href the grouped nav and the ⌘K palette emit, and asserts
-each resolves to a real `apps/web/app/**/page.tsx` (or a documented drill-in
-dynamic route). Guards against a nav entry pointing at a route that doesn't
-exist — and against a page being renamed out from under the nav.
+Parses every static href the rail and the ⌘K palette can emit and asserts each
+resolves to a real `apps/web/app/**/page.tsx` or a documented drill-in route.
+Guards against a rail entry pointing at a route that does not exist, and
+against a page being renamed out from under the nav.
 """
 
 import pathlib
@@ -11,26 +11,26 @@ import re
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 WEB_APP = REPO / "apps" / "web" / "app"
-NAV = REPO / "apps" / "web" / "app" / "nav.tsx"
-PALETTE = REPO / "apps" / "web" / "components" / "CommandPalette.tsx"
+NAV = REPO / "apps" / "web" / "components" / "harmony" / "nav-config.tsx"
+PALETTE = REPO / "apps" / "web" / "components" / "harmony" / "CommandPalette.tsx"
 
-# Drill-in / non-page destinations the nav is allowed to reference. Each is a
-# real dynamic route (has a page.tsx under a [param] dir) or a pre-auth page.
+# Drill-in destinations reached from cards and search, never from the rail.
+# Each is a real dynamic route with a page.tsx under a [param] directory.
 DRILL_IN = {"/research", "/command-center", "/mission-control", "/validation"}
+
 _HREF_RE = re.compile(r'href[:=]\s*["\'](/[a-z0-9\-/]*)["\']')
+
+GROUPS = ("Workspace", "Intelligence", "Pipeline", "Planning", "Operate")
 
 
 def _static_hrefs(path: pathlib.Path) -> set[str]:
-    text = path.read_text()
-    return {m.group(1) for m in _HREF_RE.finditer(text)}
+    return {m.group(1) for m in _HREF_RE.finditer(path.read_text())}
 
 
 def _route_exists(href: str) -> bool:
-    # "/" → app/page.tsx ; "/foo/bar" → app/foo/bar/page.tsx
     rel = "page.tsx" if href == "/" else f"{href.strip('/')}/page.tsx"
     if (WEB_APP / rel).exists():
         return True
-    # allow a documented drill-in prefix (dynamic [param] route)
     return href in DRILL_IN or any(href.startswith(p + "/") for p in DRILL_IN)
 
 
@@ -41,18 +41,31 @@ def test_every_nav_href_resolves_to_a_real_page():
     assert not dead, f"nav points at non-existent routes: {dead}"
 
 
-def test_no_nav_group_is_empty_and_markets_is_flag_gated():
+def test_all_five_groups_present_and_markets_is_flag_gated():
     nav = NAV.read_text()
-    # the six groups must all be present (regroup didn't drop one)
-    for group in ("Trade Desk", "Pipeline", "Research", "Insight", "Terminal", "Operate"):
-        assert f'label: "{group}"' in nav, f"missing nav group: {group}"
-    # /markets must never be an ungated nav entry — it carries the flag gate
-    markets_line = next((ln for ln in nav.splitlines() if '"/markets"' in ln), "")
-    assert 'flag: "markets"' in markets_line, "/markets nav entry must be flag-gated"
+    for group in GROUPS:
+        assert f'label: "{group}"' in nav, f"missing rail group: {group}"
+    # /markets stays retired behind its runtime flag — never an ungated entry.
+    # Check the surrounding entry, not the line: href and flag are separate
+    # keys and a formatter is free to put them on different lines.
+    at = nav.find('href: "/markets"')
+    assert at != -1, "/markets entry missing from the rail — PS-B's contract is "
+    "that flipping the flag restores it without a deploy, so it must exist gated"
+    entry = nav[max(0, at - 400): at + 400]
+    assert 'flag: "markets"' in entry, "/markets must stay flag-gated"
 
 
-def test_palette_covers_every_top_level_group():
-    """The ⌘K palette must be able to reach all six groups (DoD)."""
+def test_palette_reads_its_destinations_from_the_rail():
+    """The palette must not keep a second, drifting copy of the nav."""
     palette = PALETTE.read_text()
-    for group in ("Trade Desk", "Pipeline", "Research", "Insight", "Terminal", "Operate"):
-        assert f'"{group}"' in palette, f"palette can't reach group: {group}"
+    assert "visibleGroups" in palette and "nav-config" in palette, (
+        "the palette should derive destinations from nav-config, not redeclare them"
+    )
+
+
+def test_absorbed_surfaces_still_resolve():
+    """Surfaces folded into a sibling keep a route so bookmarks do not 404."""
+    for absorbed in ("ideas", "portfolio", "watchlist", "shadow", "lab"):
+        page = WEB_APP / absorbed / "page.tsx"
+        assert page.exists(), f"/{absorbed} should still resolve"
+        assert "redirect(" in page.read_text(), f"/{absorbed} should redirect to its new home"

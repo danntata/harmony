@@ -54,6 +54,15 @@ export const NAV: NavGroup[] = [
         aliases: ["Shadow"],
         icon: <svg {...s}><path d="M3 20h18M6 16V9M11 16V5M16 16v-4M21 16v-7" /></svg>,
       },
+      {
+        /* Retired in PS-B in favour of the Terminal, but the contract is that
+           flipping the runtime flag restores it without a deploy — so the
+           entry has to exist in the rail, gated, rather than be deleted. */
+        label: "Markets",
+        href: "/markets",
+        flag: "markets",
+        icon: <svg {...s}><path d="M3 17l6-6 4 4 8-8" /><path d="M14 7h7v7" /></svg>,
+      },
     ],
   },
   {

@@ -1,269 +1,246 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import Disclaimer from "../../components/Disclaimer";
 import { authFetch, getToken } from "../../lib/auth";
+import { money } from "../../lib/format";
 
-/** VT-C autonomy dashboard: per-cohort gate progress, auto vs manual paper
- *  performance, and the joined audit trail — every automated trade traceable
- *  back to the debate that produced it. */
+/* Autonomy — what the desk is allowed to do without asking.
+
+   The kill switch is the most consequential control in the product, so it is
+   the first thing on the page and it states the current position in words,
+   not only in colour. */
+
+type Status = {
+  enabled: boolean;
+  halted: boolean;
+  halted_at: string | null;
+  broker: string;
+  account_ref: string | null;
+  mandate: Record<string, unknown>;
+  capacity: {
+    trades_today: number;
+    max_trades_per_day: number | null;
+    open_exposure_usd: number | null;
+    max_total_exposure_usd: number | null;
+  };
+};
 
 type Cohort = {
   id: string; instrument: string; timeframe: string; enabled: boolean;
-  max_auto_per_day: number; risk_pct: number;
+  max_auto_per_day: number | null; risk_pct: number | null;
   window_start_h: number | null; window_end_h: number | null;
-  track_record: { trades: number; win_rate: number | null; expectancy: number | null;
-                  realized_pnl: number; max_drawdown_usd: number };
+  track_record: Record<string, unknown> | null;
   eligible: boolean; gate_denial: string | null;
 };
 
-type AuditRow = {
-  order_id: string; auto: boolean; instrument: string; direction: string;
-  units: number; status: string; fill_price: number | null;
-  signal_id: string | null; analysis_id: string | null;
-  timeframe: string | null; position_status: string | null;
-  realized_pnl: number | null; created_at: string;
-};
-
-function Pnl({ v }: { v: number | null }) {
-  if (v == null) return <span style={{ color: "var(--ink-3)" }}>—</span>;
-  return (
-    <span style={{ color: v >= 0 ? "var(--gain)" : "var(--loss)" }}>
-      {v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)}
-    </span>
-  );
-}
-
-function cohortSummary(rows: AuditRow[]) {
-  const closed = rows.filter((r) => r.realized_pnl != null);
-  const wins = closed.filter((r) => (r.realized_pnl ?? 0) > 0).length;
-  const pnl = closed.reduce((a, r) => a + (r.realized_pnl ?? 0), 0);
-  return {
-    orders: rows.length,
-    closed: closed.length,
-    winRate: closed.length ? Math.round((wins / closed.length) * 100) : null,
-    pnl: closed.length ? pnl : null,
-  };
-}
-
 export default function AutonomyPage() {
   const router = useRouter();
-  const [data, setData] = useState<{
-    items: Cohort[];
-    thresholds: Record<string, number>;
-    execution_enabled: boolean; halted: boolean;
-  } | null>(null);
-  const [audit, setAudit] = useState<AuditRow[]>([]);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [cohorts, setCohorts] = useState<Cohort[] | null>(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [form, setForm] = useState({ instrument: "", timeframe: "1d" });
 
   const load = useCallback(() => {
-    authFetch("/v1/automation/cohorts").then((r) => r.json()).then(setData).catch(() => {});
-    authFetch("/v1/automation/audit").then((r) => r.json()).then((d) => setAudit(d.items ?? [])).catch(() => {});
-    authFetch("/v1/auth/me").then((r) => r.json())
-      .then((me) => setIsAdmin(["admin", "super_admin"].includes(me.role))).catch(() => {});
+    authFetch("/v1/execution/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setStatus)
+      .catch(() => {});
+    authFetch("/v1/automation/cohorts")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setCohorts(d.items ?? []))
+      .catch(() => setCohorts([]));
   }, []);
 
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
     load();
+    const t = setInterval(load, 30_000);
+    return () => clearInterval(t);
   }, [load, router]);
 
-  async function toggle(c: Cohort) {
+  async function toggleHalt() {
+    if (!status) return;
+    const halting = !status.halted;
+    if (halting && !window.confirm(
+      "Halt all automated demo execution?\n\nNothing further will be placed until you resume.",
+    )) return;
+    setBusy(true);
     setError(null);
-    const res = await authFetch("/v1/automation/cohorts", {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        instrument: c.instrument, timeframe: c.timeframe, enabled: !c.enabled,
-        max_auto_per_day: c.max_auto_per_day, risk_pct: c.risk_pct,
-        window_start_h: c.window_start_h, window_end_h: c.window_end_h,
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.json();
-      setError(typeof body.detail === "string" ? body.detail : "cannot update cohort");
+    try {
+      const res = await authFetch(
+        `/v1/execution/${halting ? "halt" : "resume"}`, { method: "POST" },
+      );
+      if (!res.ok) throw new Error(`The switch did not move (${res.status}).`);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed");
+    } finally {
+      setBusy(false);
     }
-    load();
   }
 
-  async function addCohort(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    const res = await authFetch("/v1/automation/cohorts", {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instrument: form.instrument, timeframe: form.timeframe, enabled: false }),
-    });
-    if (!res.ok) {
-      const body = await res.json();
-      setError(typeof body.detail === "string" ? body.detail : "cannot add cohort");
-    } else {
-      setForm({ instrument: "", timeframe: "1d" });
-    }
-    load();
-  }
-
-  const autoRows = useMemo(() => audit.filter((r) => r.auto), [audit]);
-  const manualRows = useMemo(() => audit.filter((r) => !r.auto), [audit]);
-  const autoSum = cohortSummary(autoRows);
-  const manualSum = cohortSummary(manualRows);
-
-  if (!data) return <div className="glass p-8 text-sm" style={{ color: "var(--ink-3)" }}>Loading…</div>;
-  const t = data.thresholds;
+  const cap = status?.capacity;
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="glass flex flex-wrap items-center gap-3 px-5 py-3">
-        <h1 className="font-display text-2xl">Autonomy</h1>
-        <span className="rounded-full px-2 py-0.5 text-[10px] font-bold tracking-wider"
-              style={{ color: "var(--steel)", background: "color-mix(in srgb, var(--steel) 14%, transparent)" }}>
-          SCHEDULED PAPER EXECUTION — NO REAL MONEY
-        </span>
-        {data.halted && (
-          <span className="rounded-full px-2 py-0.5 text-[10px] font-bold" style={{ color: "var(--loss)" }}>
-            ⛔ KILL SWITCH ENGAGED
-          </span>
-        )}
-        <span className="ml-auto text-xs" style={{ color: "var(--ink-3)" }}>
-          gate: ≥{t.min_closed_trades} trades · positive expectancy · DD ≤ ${t.max_drawdown_usd}
-        </span>
-      </div>
-
-      {error && (
-        <div className="glass px-5 py-2 text-sm" style={{ color: "var(--loss)" }}>{error}</div>
-      )}
-
-      {/* auto vs manual, side by side */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        {[["Automated", autoSum], ["Manual", manualSum]].map(([label, s]) => (
-          <div key={label as string} className="glass flex flex-col gap-1 p-4">
-            <span className="text-[10px] uppercase tracking-wider" style={{ color: "var(--ink-3)" }}>
-              {label as string} paper execution
-            </span>
-            <div className="flex flex-wrap gap-5 font-mono text-sm">
-              <span>orders <b>{(s as ReturnType<typeof cohortSummary>).orders}</b></span>
-              <span>closed <b>{(s as ReturnType<typeof cohortSummary>).closed}</b></span>
-              <span>win rate <b>{(s as ReturnType<typeof cohortSummary>).winRate ?? "—"}{(s as ReturnType<typeof cohortSummary>).winRate != null ? "%" : ""}</b></span>
-              <span>P&L <Pnl v={(s as ReturnType<typeof cohortSummary>).pnl} /></span>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* cohorts + gate progress */}
-      <div className="glass flex flex-col gap-3 p-5">
-        <h2 className="text-sm font-semibold">Cohorts</h2>
-        {data.items.length === 0 && (
-          <p className="text-sm" style={{ color: "var(--ink-2)" }}>
-            No cohorts yet. A cohort is one (instrument, timeframe) pair that must
-            earn automation with ≥{t.min_closed_trades} closed paper trades and a
-            positive track record.
+    <>
+      <div className="page-head">
+        <div>
+          <p className="label">Pipeline</p>
+          <h1 className="page-head__title mt-1">Autonomy</h1>
+          <p className="page-head__sub">
+            What the desk may do on its own. Demo execution only — no live order
+            ever leaves this system.
           </p>
-        )}
-        {data.items.map((c) => {
-          const progress = Math.min(1, c.track_record.trades / t.min_closed_trades);
-          return (
-            <div key={c.id} className="flex flex-col gap-1 rounded-xl p-3"
-                 style={{ background: "color-mix(in srgb, var(--steel) 6%, transparent)" }}>
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="font-mono font-bold">{c.instrument}</span>
-                <span className="font-mono text-xs" style={{ color: "var(--ink-3)" }}>{c.timeframe}</span>
-                <span className="text-[10px] font-bold tracking-wider"
-                      style={{ color: c.eligible ? "var(--gain)" : "var(--ink-3)" }}>
-                  {c.eligible ? "ELIGIBLE" : "BELOW GATE"}
-                </span>
-                {c.enabled && (
-                  <span className="text-[10px] font-bold tracking-wider" style={{ color: "var(--gold)" }}>
-                    AUTO ON · {c.max_auto_per_day}/day · {c.risk_pct}% risk
-                  </span>
-                )}
-                {isAdmin && (
-                  <button type="button" onClick={() => toggle(c)}
-                    className="ml-auto rounded-lg px-3 py-1 text-xs font-semibold"
-                    style={c.enabled
-                      ? { background: "color-mix(in srgb, var(--loss) 18%, transparent)", color: "var(--loss)" }
-                      : { background: "var(--steel)", color: "var(--ground)" }}>
-                    {c.enabled ? "Halt cohort" : "Enable automation"}
-                  </button>
-                )}
+        </div>
+      </div>
+
+      {/* ---------- Kill switch ---------- */}
+      <section
+        className={`card card--raised ${status?.halted ? "" : "card--accent"}`}
+        aria-labelledby="switch-h"
+      >
+        <div className="card__head">
+          <div>
+            <p className="label">Automated execution</p>
+            <h2 className="card__title mt-1" id="switch-h">
+              {!status
+                ? "…"
+                : status.halted
+                  ? "Halted — nothing will be placed"
+                  : status.enabled
+                    ? "Running — the desk may place demo orders"
+                    : "Disabled in configuration"}
+            </h2>
+          </div>
+          {status ? (
+            <span className={`pill pill--${status.halted ? "loss" : status.enabled ? "gain" : "neutral"}`}>
+              {status.halted ? "Halted" : status.enabled ? "Live" : "Off"}
+            </span>
+          ) : null}
+        </div>
+
+        {status ? (
+          <>
+            <div className="grid g-auto-sm gap-4 mt-3">
+              <div className="stat">
+                <p className="label">Broker</p>
+                <p className="num t-lg w-600 mt-1">{status.broker}</p>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded" style={{ background: "var(--border)" }}>
-                <div className="h-full rounded" style={{
-                  width: `${progress * 100}%`,
-                  background: c.eligible ? "var(--gain)" : "var(--steel)",
-                }} />
+              <div className="stat">
+                <p className="label">Trades today</p>
+                <p className="num t-lg w-600 mt-1">
+                  {cap?.trades_today ?? 0}
+                  {cap?.max_trades_per_day != null ? ` / ${cap.max_trades_per_day}` : ""}
+                </p>
               </div>
-              <div className="flex flex-wrap gap-4 font-mono text-xs" style={{ color: "var(--ink-2)" }}>
-                <span>{c.track_record.trades}/{t.min_closed_trades} trades</span>
-                <span>win {c.track_record.win_rate != null ? `${Math.round(c.track_record.win_rate * 100)}%` : "—"}</span>
-                <span>expectancy {c.track_record.expectancy ?? "—"}</span>
-                <span>max DD ${c.track_record.max_drawdown_usd}</span>
-                {c.gate_denial && <span style={{ color: "var(--ink-3)" }}>{c.gate_denial}</span>}
+              <div className="stat">
+                <p className="label">Open exposure</p>
+                <p className="num t-lg w-600 mt-1">
+                  {cap?.open_exposure_usd != null ? money(cap.open_exposure_usd) : "—"}
+                </p>
+              </div>
+              <div className="stat">
+                <p className="label">Exposure cap</p>
+                <p className="num t-lg w-600 mt-1">
+                  {cap?.max_total_exposure_usd != null
+                    ? money(cap.max_total_exposure_usd)
+                    : "not set"}
+                </p>
               </div>
             </div>
-          );
-        })}
-        {isAdmin && (
-          <form onSubmit={addCohort} className="flex flex-wrap items-center gap-2">
-            <input value={form.instrument} required placeholder="Instrument (e.g. XAUUSD)"
-              onChange={(e) => setForm({ ...form, instrument: e.target.value.toUpperCase() })}
-              className="glass px-3 py-1.5 font-mono text-sm outline-none" />
-            <select value={form.timeframe}
-              onChange={(e) => setForm({ ...form, timeframe: e.target.value })}
-              className="glass px-3 py-1.5 text-sm outline-none">
-              {["15m", "1h", "4h", "1d"].map((tf) => <option key={tf}>{tf}</option>)}
-            </select>
-            <button type="submit" className="rounded-xl px-4 py-1.5 text-sm font-semibold"
-              style={{ background: "var(--steel)", color: "var(--ground)" }}>
-              Track cohort
-            </button>
-          </form>
-        )}
-      </div>
 
-      {/* joined audit trail */}
-      <div className="glass overflow-x-auto p-5">
-        <h2 className="mb-2 text-sm font-semibold">Execution audit trail</h2>
-        <table className="w-full text-xs">
-          <thead>
-            <tr style={{ color: "var(--ink-3)" }}>
-              {["when", "mode", "instrument", "side", "units", "fill", "outcome", "P&L", "trace"].map((h) => (
-                <th key={h} className="pb-1 pr-4 text-left font-normal uppercase tracking-wider text-[9px]">{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="font-mono">
-            {audit.slice(0, 50).map((r) => (
-              <tr key={r.order_id} style={{ borderTop: "1px solid var(--border)" }}>
-                <td className="py-1 pr-4">{new Date(r.created_at).toLocaleString()}</td>
-                <td className="py-1 pr-4" style={{ color: r.auto ? "var(--gold)" : "var(--ink-2)" }}>
-                  {r.auto ? "AUTO" : "manual"}
-                </td>
-                <td className="py-1 pr-4">{r.instrument}</td>
-                <td className="py-1 pr-4">{r.direction}</td>
-                <td className="py-1 pr-4">{Math.abs(r.units).toLocaleString()}</td>
-                <td className="py-1 pr-4">{r.fill_price ?? "—"}</td>
-                <td className="py-1 pr-4">{r.position_status ?? r.status}</td>
-                <td className="py-1 pr-4"><Pnl v={r.realized_pnl} /></td>
-                <td className="py-1 pr-4">
-                  {r.signal_id && (
-                    <a href={`/validation/${r.signal_id}`} className="underline" style={{ color: "var(--steel)" }}>signal</a>
-                  )}{" "}
-                  {r.analysis_id && (
-                    <a href={`/command-center/${r.analysis_id}`} className="underline" style={{ color: "var(--steel)" }}>debate</a>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {audit.length === 0 && (
-          <p className="text-sm" style={{ color: "var(--ink-2)" }}>No paper orders yet.</p>
-        )}
-      </div>
+            <div className="row gap-2 mt-4 row--wrap">
+              <button
+                type="button"
+                className={`btn btn--sm ${status.halted ? "btn--success" : "btn--danger"}`}
+                onClick={toggleHalt}
+                disabled={busy}
+              >
+                {busy ? "Working…" : status.halted ? "Resume execution" : "Halt everything"}
+              </button>
+              <a className="btn btn--ghost btn--sm" href="/admin">Execution settings</a>
+            </div>
 
-      <Disclaimer backtest leverage />
-    </div>
+            {status.halted && status.halted_at ? (
+              <p className="t-2xs dim mt-3">Halted at {status.halted_at}.</p>
+            ) : null}
+            {error ? (
+              <p className="t-sm mt-3">
+                <span className="pill pill--loss">Failed</span>{" "}
+                <span className="muted">{error}</span>
+              </p>
+            ) : null}
+          </>
+        ) : null}
+      </section>
+
+      {/* ---------- Cohorts ---------- */}
+      <section className="card card--flush" aria-labelledby="cohorts-h">
+        <div className="card__head">
+          <h2 className="card__title" id="cohorts-h">Automation cohorts</h2>
+          <span className="t-2xs dim">
+            an instrument and timeframe the desk may trade unattended
+          </span>
+        </div>
+
+        {cohorts?.length ? (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Cohort</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Why not</th>
+                  <th scope="col" className="tr">Risk</th>
+                  <th scope="col" className="tr">Window</th>
+                  <th scope="col" className="tr">Cap/day</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cohorts.map((c) => (
+                  <tr key={c.id}>
+                    <td>
+                      <a href={`/research/${c.instrument}`} className="table__sym">
+                        {c.instrument}
+                      </a>{" "}
+                      <span className="table__sub">{c.timeframe}</span>
+                    </td>
+                    <td>
+                      {!c.enabled ? (
+                        <span className="pill pill--neutral">Off</span>
+                      ) : c.eligible ? (
+                        <span className="pill pill--gain">Eligible</span>
+                      ) : (
+                        <span className="pill pill--warn">Gated</span>
+                      )}
+                    </td>
+                    <td className="t-xs dim truncate" style={{ maxWidth: "16rem" }}>
+                      {c.enabled && !c.eligible ? (c.gate_denial ?? "gate not met") : "—"}
+                    </td>
+                    <td className="num tr">{c.risk_pct != null ? `${c.risk_pct}%` : "—"}</td>
+                    <td className="num tr">
+                      {c.window_start_h != null && c.window_end_h != null
+                        ? `${c.window_start_h}–${c.window_end_h}h`
+                        : "any"}
+                    </td>
+                    <td className="num tr">{c.max_auto_per_day ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty" style={{ padding: "var(--sp-8)" }}>
+            <p className="empty__title">No cohorts configured</p>
+            <p className="empty__body">
+              A cohort names one instrument and timeframe the desk may trade
+              unattended, subject to its track record and your caps. Until one
+              exists, every idea waits for you.
+            </p>
+          </div>
+        )}
+      </section>
+    </>
   );
 }

@@ -17,14 +17,20 @@ regression is visible if it ever returns.
 | 8 | verification method | Contrast checker ignored alpha, so translucent pill grounds (`rgba` at 13%) measured as opaque and produced false failures. | Checker composites every ancestor background down to the page ground. |
 | 9 | `command-center/[id]` | Stream payload shapes are **not** interchangeable. `debate.round` carries `bull_summary`/`bear_summary`/`round`/`of` and `debate.verdict` carries `research_manager` — not the `argument`/`winner`/`rationale` keys assumed. Every debate round silently rendered as an ellipsis. | Per-event-type rendering; verified against the real `analysis_events` payload keys in Postgres. |
 
+| 10 | `strategy_hub.py` | `save_conversation_spec` splatted `_EDITABLE` while also passing `title`/`summary`/`needs_review` explicitly — a duplicate keyword argument at runtime. | Explicit keys excluded from the splat. |
+| 11 | `strategy_hub.py` | The extractor can return a taxonomy token in `direction_bias` (the stub emits `level_type`), so the agent read back "level_type bias". | The reply only restates a bias when it is actually a direction. |
+| 12 | `nav-config.tsx` | The rail regroup dropped `/markets` entirely, silently breaking PS-B's contract that flipping the runtime flag restores it without a deploy. Caught by the crawler test. | Re-added under Workspace, flag-gated. |
+| 13 | `test_nav_routes.py` | The markets assertion required `href` and `flag` on the **same line** — a formatting coincidence, not the contract. | Asserts against the surrounding entry block. |
+
 ## Open / deferred
 
 | # | Where | Issue | Note |
 |---|---|---|---|
 | A | `app/globals.css` | Tenant white-labelling injects legacy token names (`--ground`, `--ink`, `--steel`, `--gold`) that no longer exist. Stored palettes are **inert, not wrong**. | Needs remapping onto Harmony semantic tokens. Tracked in-file. |
-| B | pages not yet ported | Surfaces still carrying Tailwind class names render unstyled until rebuilt. | Expected on this branch; resolves as each surface lands. |
-| C | `test_nav_routes.py` | Asserts the old PS-C nav groups. | Rewrite for the Harmony rail once all surfaces land. |
-| D | `docs/qa-matrix.md`, `docs/nav-route-map.md` | Describe the retired PS-C nav. | Re-walk and rewrite at the end. |
+| B | `/validation/[signalId]`, `/mission-control/[scanId]` | **Still Tailwind, so they render unstyled.** Both are drill-ins — and the Journey board's drawer opens `/validation`, so this is visible in normal use. | The last two surfaces to port. Highest-priority remaining item. |
+| C | `docs/qa-matrix.md`, `docs/nav-route-map.md` | Describe the retired PS-C nav. | Re-walk and rewrite. |
+| D | `apps/api/tests/*` | Integration suites were not re-run after the front-end rebuild. The API contracts were not changed, but `test_hardening_flow` asserts web CSP/disclaimer text and should be re-run. | Run the full integration suite before deploy. |
+| E | Strategy Studio | The monthly-returns heatmap from the mockup's tearsheet is not built — it needs aggregation over the VT trade log. The conversation, draft spec and save flow are complete. | Follow-up. |
 
 ## Environment gotchas (not product bugs)
 

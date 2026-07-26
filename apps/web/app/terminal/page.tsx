@@ -4,14 +4,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { API, authFetch, getToken } from "../../lib/auth";
 
-/** FIN-A: the Fincept operator terminal, KasmVNC-streamed through Harmony's
- *  authenticated proxy. Admin-only; the container itself has no public port. */
+/* FIN-A: the Fincept operator terminal, KasmVNC-streamed through Harmony's
+   authenticated proxy. Admin-only; the container has no public port.
+
+   The proxy contract is unchanged — same session URL, same nonce-based
+   reconnect, same health poll via /v1/admin/services (a raw fetch of the
+   cookie-authed proxy would fail CORS from this origin and false-alarm). */
+
 export default function TerminalPage() {
   const router = useRouter();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [lost, setLost] = useState(false);
-  const [nonce, setNonce] = useState(0); // bump to force-reconnect the iframe
+  const [nonce, setNonce] = useState(0);
 
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
@@ -21,15 +26,13 @@ export default function TerminalPage() {
       .catch(() => setAllowed(false));
   }, [router]);
 
-  // connection-lost detection via the authed health endpoint (a raw fetch of
-  // the cookie-authed proxy would fail CORS from this origin and false-alarm)
   useEffect(() => {
     if (!allowed) return;
     const t = setInterval(() => {
       authFetch("/v1/admin/services")
         .then((r) => r.json())
         .then((s) => setLost(s.fincept ? !s.fincept.healthy : false))
-        .catch(() => {}); // network blips never tear down the stream UI
+        .catch(() => {});
     }, 15000);
     return () => clearInterval(t);
   }, [allowed]);
@@ -38,71 +41,91 @@ export default function TerminalPage() {
     frameRef.current?.requestFullscreen?.();
   }, []);
 
+  const reconnect = useCallback(() => {
+    setLost(false);
+    setNonce((n) => n + 1);
+  }, []);
+
   if (allowed === null) {
-    return <div className="glass p-8 text-sm" style={{ color: "var(--ink-3)" }}>Loading…</div>;
+    return <p className="dim">Loading…</p>;
   }
+
   if (!allowed) {
     return (
-      <div className="glass p-8">
-        <p className="font-display text-xl mb-2">Operator terminal</p>
-        <p className="text-sm" style={{ color: "var(--ink-2)" }}>
-          The Fincept terminal is an operator surface — admin access only.
-        </p>
-      </div>
+      <section className="card">
+        <div className="empty">
+          <p className="empty__title">Operator terminal</p>
+          <p className="empty__body">
+            The Fincept deck is an operator surface — admin access only.
+          </p>
+        </div>
+      </section>
     );
   }
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] flex-col gap-2">
-      <div className="glass flex items-center gap-3 px-4 py-2">
-        <h1 className="font-display text-lg">Fincept Terminal</h1>
-        <span className="rounded-full px-2 py-0.5 text-[9px] font-bold tracking-wider"
-              style={{ color: "var(--steel)", background: "color-mix(in srgb, var(--steel) 14%, transparent)" }}>
-          OPERATOR DECK · VIEW &amp; JUDGE, NEVER EXECUTE
-        </span>
-        <span className="ml-auto flex gap-2">
-          <button type="button" onClick={() => { setLost(false); setNonce((n) => n + 1); }}
-            className="rounded-lg px-3 py-1 text-xs" style={{ color: "var(--ink-2)" }}>
+    <>
+      <div className="page-head">
+        <div>
+          <p className="label">Operate</p>
+          <h1 className="page-head__title mt-1">Terminal</h1>
+          <p className="page-head__sub">
+            The Fincept operator deck. View and judge here; execution stays in
+            Harmony, on the demo book.
+          </p>
+        </div>
+        <div className="page-head__actions">
+          <span className="pill pill--outline">View &amp; judge · never execute</span>
+          <button type="button" className="btn btn--ghost btn--sm" onClick={reconnect}>
             Reconnect
           </button>
           <a
-            href={`${API}/v1/terminal/session?access_token=${encodeURIComponent(getToken() ?? "")}&_=${Date.now()}`}
-            target="_blank" rel="noopener noreferrer"
-            className="rounded-lg px-3 py-1 text-xs" style={{ color: "var(--ink-2)" }}
-            title="Open the terminal in its own browser tab (a fallback if embedding is blocked)">
-            Open in new tab ↗
+            className="btn btn--ghost btn--sm"
+            href={`${API}/v1/terminal/session?access_token=${encodeURIComponent(
+              getToken() ?? "",
+            )}&_=${Date.now()}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open in its own tab — the fallback if embedding is blocked"
+          >
+            New tab ↗
           </a>
-          <button type="button" onClick={fullscreen}
-            className="rounded-lg px-3 py-1 text-xs font-semibold"
-            style={{ background: "var(--steel)", color: "var(--ground)" }}>
+          <button type="button" className="btn btn--primary btn--sm" onClick={fullscreen}>
             Fullscreen
           </button>
-        </span>
-      </div>
-      {lost ? (
-        <div className="glass flex flex-1 flex-col items-center justify-center gap-2">
-          <p className="font-display text-xl">Terminal stream lost</p>
-          <p className="text-sm" style={{ color: "var(--ink-2)" }}>
-            The fincept container is unreachable. It restarts automatically —
-            reconnect in a few seconds.
-          </p>
-          <button type="button" onClick={() => { setLost(false); setNonce((n) => n + 1); }}
-            className="rounded-xl px-4 py-1.5 text-sm font-semibold"
-            style={{ background: "var(--steel)", color: "var(--ground)" }}>
-            Reconnect now
-          </button>
         </div>
+      </div>
+
+      {lost ? (
+        <section className="card">
+          <div className="empty">
+            <p className="empty__title">Terminal stream lost</p>
+            <p className="empty__body">
+              The Fincept container is unreachable. It restarts on its own —
+              reconnect in a few seconds.
+            </p>
+            <button type="button" className="btn btn--primary btn--sm mt-4" onClick={reconnect}>
+              Reconnect now
+            </button>
+          </div>
+        </section>
       ) : (
-        <iframe
-          key={nonce}
-          ref={frameRef}
-          title="Fincept Terminal"
-          src={`${API}/v1/terminal/session?access_token=${encodeURIComponent(getToken() ?? "")}&_=${nonce}-${Date.now()}`}
-          className="glass flex-1 rounded-2xl"
-          style={{ border: "1px solid var(--border)" }}
-          allow="clipboard-read; clipboard-write; fullscreen"
-        />
+        <section
+          className="card card--flush matte"
+          style={{ height: "calc(100vh - 16rem)", minHeight: "28rem", overflow: "hidden" }}
+        >
+          <iframe
+            key={nonce}
+            ref={frameRef}
+            title="Fincept Terminal"
+            src={`${API}/v1/terminal/session?access_token=${encodeURIComponent(
+              getToken() ?? "",
+            )}&_=${nonce}-${Date.now()}`}
+            style={{ width: "100%", height: "100%", border: 0, display: "block" }}
+            allow="clipboard-read; clipboard-write; fullscreen"
+          />
+        </section>
       )}
-    </div>
+    </>
   );
 }

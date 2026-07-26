@@ -3,23 +3,753 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authFetch, getToken } from "../../lib/auth";
+import { money, relTime } from "../../lib/format";
 
-const TABS = ["Integrations", "Branding", "Users", "Engine", "Keys", "Templates", "Usage", "Audit"] as const;
-type Tab = (typeof TABS)[number];
+/* Admin — everything that configures the desk.
 
-function Section({ children }: { children: React.ReactNode }) {
-  return <section className="glass flex flex-col gap-3 p-5">{children}</section>;
+   The mockup had no admin surface, so this is designed as though it always
+   belonged to Harmony OS: a tab strip of sections, cards that state what a
+   setting DOES rather than only naming it, and secrets shown as last-four
+   only. Nothing here invents a control the API cannot honour. */
+
+const SECTIONS = [
+  "Integrations", "Flags", "Branding", "Engine",
+  "Users", "Templates", "Health", "Audit",
+] as const;
+type Section = (typeof SECTIONS)[number];
+
+const LEVEL: Record<string, { tone: string; label: string }> = {
+  required: { tone: "loss", label: "Required" },
+  conditional: { tone: "warn", label: "Conditional" },
+  optional: { tone: "neutral", label: "Optional" },
+};
+
+function Note({ ok, children }: { ok: boolean | null; children: React.ReactNode }) {
+  if (ok === null) return null;
+  return (
+    <p className="t-sm mt-3">
+      <span className={`pill pill--${ok ? "gain" : "loss"}`}>{ok ? "Saved" : "Failed"}</span>{" "}
+      <span className="muted">{children}</span>
+    </p>
+  );
 }
 
-const inputCls = "glass px-3 py-1.5 text-sm outline-none";
-const btnCls = "rounded-xl px-4 py-1.5 text-sm font-semibold disabled:opacity-50";
-const btnStyle = { background: "var(--steel)", color: "var(--ground)" } as const;
+/* ---------------------------------------------------------------- */
+
+type Integration = {
+  slug: string; name: string; category: string; env_var: string | null;
+  required_level: string; condition: string | null; signup_url: string | null;
+  purpose: string; consumers: string[]; test: string | null;
+  hot_reload: boolean; reload_note: string | null;
+  configured: boolean; source: string | null; value_last4: string | null;
+  verified_at: string | null; verify_error: string | null;
+};
+
+function Integrations() {
+  const [items, setItems] = useState<Integration[] | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<Record<string, string>>({});
+
+  const load = useCallback(() => {
+    authFetch("/v1/admin/integrations")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setItems(d.items ?? []))
+      .catch(() => setItems([]));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function save(slug: string) {
+    const value = (draft[slug] ?? "").trim();
+    if (!value) return;
+    setBusy(slug);
+    const res = await authFetch(`/v1/admin/integrations/${slug}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    setMsg((m) => ({ ...m, [slug]: res.ok ? "Stored and live." : "Could not store that." }));
+    setDraft((d) => ({ ...d, [slug]: "" }));
+    setBusy(null);
+    load();
+  }
+
+  async function verify(slug: string) {
+    setBusy(slug);
+    const res = await authFetch(`/v1/admin/integrations/${slug}/test`, { method: "POST" });
+    const body = await res.json().catch(() => ({}));
+    setMsg((m) => ({
+      ...m,
+      [slug]: body.ok ? "Verified against the vendor." : (body.error ?? "Verification failed."),
+    }));
+    setBusy(null);
+    load();
+  }
+
+  async function generate(slug: string) {
+    setBusy(slug);
+    const res = await authFetch(`/v1/admin/integrations/${slug}/generate`, { method: "POST" });
+    setMsg((m) => ({ ...m, [slug]: res.ok ? "Generated." : "Could not generate." }));
+    setBusy(null);
+    load();
+  }
+
+  async function clear(slug: string) {
+    if (!window.confirm(`Remove the stored ${slug} value?`)) return;
+    setBusy(slug);
+    await authFetch(`/v1/admin/integrations/${slug}`, { method: "DELETE" });
+    setBusy(null);
+    load();
+  }
+
+  if (!items) return <p className="dim">Loading the registry…</p>;
+
+  const groups = [...new Set(items.map((i) => i.category))];
+
+  return (
+    <>
+      <p className="t-sm muted">
+        Every external credential the desk uses, and which agent consumes it.
+        Values are encrypted at rest; a stored value overrides the environment.
+      </p>
+
+      {groups.map((cat) => (
+        <section className="card mt-4" key={cat} aria-label={cat}>
+          <div className="card__head">
+            <h3 className="card__title">{cat}</h3>
+          </div>
+
+          <div className="col gap-4">
+            {items.filter((i) => i.category === cat).map((i) => (
+              <div key={i.slug} className="card card--inset" style={{ padding: "var(--sp-4)" }}>
+                <div className="row row--between row--wrap gap-2">
+                  <div style={{ minWidth: 0 }}>
+                    <p className="w-600">{i.name}</p>
+                    <p className="t-2xs dim mono">{i.env_var ?? i.slug}</p>
+                  </div>
+                  <div className="row gap-2 row--wrap">
+                    <span className={`pill pill--${LEVEL[i.required_level]?.tone ?? "neutral"}`}>
+                      {LEVEL[i.required_level]?.label ?? i.required_level}
+                    </span>
+                    {i.configured ? (
+                      <span className="pill pill--gain">Set ····{i.value_last4 ?? ""}</span>
+                    ) : (
+                      <span className="pill pill--outline">Not set</span>
+                    )}
+                    {i.verified_at ? <span className="pill pill--gain">Verified</span> : null}
+                  </div>
+                </div>
+
+                <p className="t-sm muted mt-2">{i.purpose}</p>
+                {i.condition ? (
+                  <p className="t-2xs dim mt-1">Needed when: {i.condition}</p>
+                ) : null}
+
+                <div className="row row--wrap gap-1 mt-2">
+                  {i.consumers.map((c) => (
+                    <span className="pill pill--neutral" key={c}>{c}</span>
+                  ))}
+                </div>
+
+                <div className="row gap-2 row--wrap mt-3">
+                  <div className="field" style={{ flex: "1 1 14rem" }}>
+                    <input
+                      className="field__input"
+                      type="password"
+                      autoComplete="off"
+                      placeholder={i.configured ? "Replace the stored value…" : "Paste the value…"}
+                      value={draft[i.slug] ?? ""}
+                      onChange={(e) => setDraft((d) => ({ ...d, [i.slug]: e.target.value }))}
+                      aria-label={`${i.name} value`}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={() => save(i.slug)}
+                    disabled={busy === i.slug || !(draft[i.slug] ?? "").trim()}
+                  >
+                    Save
+                  </button>
+                  {i.test ? (
+                    <button
+                      type="button" className="btn btn--secondary btn--sm"
+                      onClick={() => verify(i.slug)} disabled={busy === i.slug || !i.configured}
+                    >
+                      Verify
+                    </button>
+                  ) : null}
+                  {!i.test && !i.env_var ? (
+                    <button
+                      type="button" className="btn btn--secondary btn--sm"
+                      onClick={() => generate(i.slug)} disabled={busy === i.slug}
+                    >
+                      Generate
+                    </button>
+                  ) : null}
+                  {i.configured ? (
+                    <button
+                      type="button" className="btn btn--ghost btn--sm"
+                      onClick={() => clear(i.slug)} disabled={busy === i.slug}
+                    >
+                      Clear
+                    </button>
+                  ) : null}
+                  {i.signup_url ? (
+                    <a
+                      className="btn btn--ghost btn--sm" href={i.signup_url}
+                      target="_blank" rel="noopener noreferrer"
+                    >
+                      Get a key ↗
+                    </a>
+                  ) : null}
+                </div>
+
+                {!i.hot_reload && i.reload_note ? (
+                  <p className="t-2xs dim mt-2">{i.reload_note}</p>
+                ) : null}
+                {i.verify_error ? (
+                  <p className="t-2xs mt-2" style={{ color: "var(--loss-text)" }}>
+                    {i.verify_error}
+                  </p>
+                ) : null}
+                {msg[i.slug] ? <p className="t-2xs dim mt-2">{msg[i.slug]}</p> : null}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+
+const FLAG_LABELS: Record<string, string> = {
+  markets: "Market overview page — retired in favour of the Terminal",
+};
+
+function Flags() {
+  const [flags, setFlags] = useState<Record<string, boolean> | null>(null);
+  const [ok, setOk] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    authFetch("/v1/admin/flags")
+      .then((r) => (r.ok ? r.json() : { flags: {} }))
+      .then((d) => setFlags(d.flags ?? {}))
+      .catch(() => setFlags({}));
+  }, []);
+
+  async function toggle(flag: string, enabled: boolean) {
+    const res = await authFetch("/v1/admin/flags", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ flag, enabled }),
+    });
+    setOk(res.ok);
+    if (res.ok) setFlags((s) => ({ ...(s ?? {}), [flag]: enabled }));
+  }
+
+  if (!flags) return <p className="dim">Loading…</p>;
+
+  return (
+    <section className="card">
+      <div className="card__head">
+        <h3 className="card__title">Feature flags</h3>
+        <span className="t-2xs dim">applied immediately, no deploy</span>
+      </div>
+      <div className="col gap-3">
+        {Object.entries(flags).map(([k, v]) => (
+          <label className="row gap-3 row--between" key={k} style={{ cursor: "pointer" }}>
+            <span className="col" style={{ minWidth: 0 }}>
+              <span className="w-600 mono">{k}</span>
+              <span className="t-2xs dim">{FLAG_LABELS[k] ?? "Runtime feature flag"}</span>
+            </span>
+            <input
+              type="checkbox"
+              checked={v}
+              onChange={(e) => toggle(k, e.target.checked)}
+              aria-label={`Enable ${k}`}
+            />
+          </label>
+        ))}
+      </div>
+      <Note ok={ok}>Flag applied.</Note>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+
+function Branding() {
+  const [brand, setBrand] = useState("");
+  const [retention, setRetention] = useState<string>("");
+  const [ok, setOk] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    authFetch("/v1/admin/branding")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((b) => {
+        if (!b) return;
+        setBrand(b.brand_name ?? "");
+        setRetention(b.retention_days == null ? "" : String(b.retention_days));
+      })
+      .catch(() => {});
+  }, []);
+
+  async function save() {
+    const res = await authFetch("/v1/admin/branding", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        brand_name: brand,
+        retention_days: retention === "" ? null : Number(retention),
+      }),
+    });
+    setOk(res.ok);
+  }
+
+  return (
+    <section className="card">
+      <div className="card__head">
+        <h3 className="card__title">Branding &amp; retention</h3>
+      </div>
+      <div className="grid g-2 gap-4">
+        <div className="col gap-2">
+          <label className="label" htmlFor="brand">Brand name</label>
+          <div className="field">
+            <input
+              id="brand" className="field__input" value={brand}
+              onChange={(e) => setBrand(e.target.value)} maxLength={80}
+            />
+          </div>
+          <p className="t-2xs dim">Shown in the rail, the page title and every email.</p>
+        </div>
+        <div className="col gap-2">
+          <label className="label" htmlFor="ret">Data retention (days)</label>
+          <div className="field">
+            <input
+              id="ret" className="field__input" type="number" min={7} max={3650}
+              value={retention} placeholder="keep everything"
+              onChange={(e) => setRetention(e.target.value)}
+            />
+          </div>
+          <p className="t-2xs dim">
+            Analysis events and notifications older than this are purged nightly.
+          </p>
+        </div>
+      </div>
+      <button type="button" className="btn btn--primary btn--sm mt-4" onClick={save}>
+        Save
+      </button>
+      <Note ok={ok}>Branding updated.</Note>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+
+type LlmCfg = {
+  llm_provider: string; deep_think_llm: string; quick_think_llm: string;
+  max_debate_rounds: number; monthly_spend_cap_usd: number | null;
+  providers: string[];
+};
+
+function Engine() {
+  const [cfg, setCfg] = useState<LlmCfg | null>(null);
+  const [ok, setOk] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    authFetch("/v1/admin/llm-config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(setCfg)
+      .catch(() => {});
+  }, []);
+
+  async function save() {
+    if (!cfg) return;
+    const res = await authFetch("/v1/admin/llm-config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        llm_provider: cfg.llm_provider,
+        deep_think_llm: cfg.deep_think_llm,
+        quick_think_llm: cfg.quick_think_llm,
+        max_debate_rounds: cfg.max_debate_rounds,
+        monthly_spend_cap_usd: cfg.monthly_spend_cap_usd,
+      }),
+    });
+    setOk(res.ok);
+  }
+
+  if (!cfg) return <p className="dim">Loading…</p>;
+  const set = (patch: Partial<LlmCfg>) => setCfg({ ...cfg, ...patch });
+
+  return (
+    <section className="card">
+      <div className="card__head">
+        <h3 className="card__title">Engine</h3>
+        <span className="t-2xs dim">which models argue, and how hard</span>
+      </div>
+
+      <div className="grid g-2 gap-4">
+        <div className="col gap-2">
+          <label className="label" htmlFor="prov">Provider</label>
+          <div className="field">
+            <select
+              id="prov" className="field__input" value={cfg.llm_provider}
+              onChange={(e) => set({ llm_provider: e.target.value })}
+            >
+              {(cfg.providers ?? [cfg.llm_provider]).map((p) => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+        <div className="col gap-2">
+          <label className="label" htmlFor="rounds">Debate rounds</label>
+          <div className="field">
+            <input
+              id="rounds" className="field__input" type="number" min={1} max={3}
+              value={cfg.max_debate_rounds}
+              onChange={(e) => set({ max_debate_rounds: Number(e.target.value) })}
+            />
+          </div>
+          <p className="t-2xs dim">More rounds cost more and take longer.</p>
+        </div>
+        <div className="col gap-2">
+          <label className="label" htmlFor="deep">Deep-think model</label>
+          <div className="field">
+            <input
+              id="deep" className="field__input mono" value={cfg.deep_think_llm}
+              onChange={(e) => set({ deep_think_llm: e.target.value })}
+            />
+          </div>
+        </div>
+        <div className="col gap-2">
+          <label className="label" htmlFor="quick">Quick-think model</label>
+          <div className="field">
+            <input
+              id="quick" className="field__input mono" value={cfg.quick_think_llm}
+              onChange={(e) => set({ quick_think_llm: e.target.value })}
+            />
+          </div>
+        </div>
+        <div className="col gap-2">
+          <label className="label" htmlFor="cap">Monthly spend cap (USD)</label>
+          <div className="field">
+            <input
+              id="cap" className="field__input" type="number" min={0}
+              value={cfg.monthly_spend_cap_usd ?? ""}
+              placeholder="uncapped"
+              onChange={(e) =>
+                set({ monthly_spend_cap_usd: e.target.value === "" ? null : Number(e.target.value) })
+              }
+            />
+          </div>
+          <p className="t-2xs dim">Runs are refused once the cap is reached.</p>
+        </div>
+      </div>
+
+      <button type="button" className="btn btn--primary btn--sm mt-4" onClick={save}>
+        Save
+      </button>
+      <Note ok={ok}>Engine configuration updated.</Note>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+
+type User = {
+  user_id: string; email: string; display_name: string | null;
+  role: string; is_active: boolean; created_at: string;
+};
+
+function Users() {
+  const [users, setUsers] = useState<User[] | null>(null);
+  const [ok, setOk] = useState<boolean | null>(null);
+
+  const load = useCallback(() => {
+    authFetch("/v1/admin/users")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setUsers(d.items ?? []))
+      .catch(() => setUsers([]));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  async function setRole(id: string, role: string) {
+    const res = await authFetch(`/v1/admin/users/${id}/role`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+    });
+    setOk(res.ok);
+    load();
+  }
+
+  if (!users) return <p className="dim">Loading…</p>;
+
+  return (
+    <section className="card card--flush">
+      <div className="card__head">
+        <h3 className="card__title">Members</h3>
+        <span className="t-2xs dim">{users.length}</span>
+      </div>
+      <div className="table-wrap">
+        <table className="table">
+          <thead>
+            <tr>
+              <th scope="col">Member</th>
+              <th scope="col">Role</th>
+              <th scope="col">State</th>
+              <th scope="col" className="tr">Joined</th>
+            </tr>
+          </thead>
+          <tbody>
+            {users.map((u) => (
+              <tr key={u.user_id}>
+                <td>
+                  <span className="table__sym">{u.display_name || u.email}</span>{" "}
+                  <span className="table__sub">{u.email}</span>
+                </td>
+                <td>
+                  <select
+                    className="field__input"
+                    value={u.role}
+                    onChange={(e) => setRole(u.user_id, e.target.value)}
+                    aria-label={`Role for ${u.email}`}
+                    style={{ padding: "2px 6px" }}
+                  >
+                    {["member", "admin", "super_admin"].map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <span className={`pill pill--${u.is_active ? "gain" : "neutral"}`}>
+                    {u.is_active ? "Active" : "Disabled"}
+                  </span>
+                </td>
+                <td className="num tr">{relTime(u.created_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Note ok={ok}>Role updated.</Note>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+
+function Templates() {
+  const [items, setItems] = useState<
+    { notif_type: string; title_tmpl: string; body_tmpl: string }[] | null
+  >(null);
+
+  useEffect(() => {
+    authFetch("/v1/admin/templates")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setItems(d.items ?? []))
+      .catch(() => setItems([]));
+  }, []);
+
+  if (!items) return <p className="dim">Loading…</p>;
+
+  return (
+    <section className="card">
+      <div className="card__head">
+        <h3 className="card__title">Notification copy</h3>
+        <span className="t-2xs dim">tenant overrides; absent means platform default</span>
+      </div>
+      {items.length ? (
+        <dl className="dl">
+          {items.map((t) => (
+            <div className="dl__row" key={t.notif_type}>
+              <dt className="mono">{t.notif_type}</dt>
+              <dd className="truncate">{t.title_tmpl}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <div className="empty">
+          <p className="empty__title">No overrides</p>
+          <p className="empty__body">
+            Every notification uses the platform default wording.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+
+function Health() {
+  const [usage, setUsage] = useState<
+    { per_day: { day: string; runs: number }[]; by_status: Record<string, number>; cost_usd_30d: number } | null
+  >(null);
+  const [services, setServices] = useState<
+    Record<string, { healthy: boolean; latency_ms: number | null }> | null
+  >(null);
+  const [vstats, setVstats] = useState<Record<string, unknown> | null>(null);
+
+  useEffect(() => {
+    authFetch("/v1/admin/usage").then((r) => (r.ok ? r.json() : null)).then(setUsage).catch(() => {});
+    authFetch("/v1/admin/services").then((r) => (r.ok ? r.json() : null)).then(setServices).catch(() => {});
+    authFetch("/v1/admin/validation-stats").then((r) => (r.ok ? r.json() : null)).then(setVstats).catch(() => {});
+  }, []);
+
+  return (
+    <>
+      <section className="grid g-12">
+        <div className="card col-4">
+          <p className="label">Spend · 30 days</p>
+          <p className="stat__value stat__value--hero">
+            {usage ? money(usage.cost_usd_30d) : "—"}
+          </p>
+          <p className="t-2xs dim mt-2">across every analysis and validation</p>
+        </div>
+
+        <div className="card col-4">
+          <p className="label">Runs by outcome</p>
+          <div className="col gap-2 mt-3">
+            {usage
+              ? Object.entries(usage.by_status).map(([k, v]) => (
+                  <div className="row row--between" key={k}>
+                    <span className="t-sm">{k}</span>
+                    <span className="mono w-600">{v}</span>
+                  </div>
+                ))
+              : <span className="dim">—</span>}
+          </div>
+        </div>
+
+        <div className="card col-4">
+          <p className="label">Services</p>
+          <div className="col gap-2 mt-3">
+            {services
+              ? Object.entries(services).map(([name, s]) => (
+                  <div className="row row--between" key={name}>
+                    <span className="t-sm mono">{name}</span>
+                    <span className={`pill pill--${s.healthy ? "gain" : "loss"}`}>
+                      {s.healthy ? `${s.latency_ms ?? "?"}ms` : "down"}
+                    </span>
+                  </div>
+                ))
+              : <span className="dim">—</span>}
+          </div>
+        </div>
+      </section>
+
+      {vstats ? (
+        <section className="card mt-4">
+          <div className="card__head">
+            <h3 className="card__title">Quant desk</h3>
+            <span className="t-2xs dim">
+              {String(vstats.total ?? 0)} validations · quota {String(vstats.quota_per_day ?? "—")}/day
+            </span>
+          </div>
+          <dl className="dl">
+            <div className="dl__row">
+              <dt>Failure rate</dt>
+              <dd className="num">
+                {vstats.failure_rate != null
+                  ? `${(Number(vstats.failure_rate) * 100).toFixed(1)}%` : "—"}
+              </dd>
+            </div>
+            <div className="dl__row">
+              <dt>Cache hit rate</dt>
+              <dd className="num">
+                {vstats.cache_hit_rate != null
+                  ? `${(Number(vstats.cache_hit_rate) * 100).toFixed(1)}%` : "—"}
+              </dd>
+            </div>
+            <div className="dl__row">
+              <dt>Average duration</dt>
+              <dd className="num">
+                {vstats.avg_duration_seconds != null
+                  ? `${Math.round(Number(vstats.avg_duration_seconds))}s` : "—"}
+              </dd>
+            </div>
+          </dl>
+          {Number(vstats.failure_rate ?? 0) > 0.5 ? (
+            <p className="t-sm mt-3">
+              <span className="pill pill--warn">Attention</span>{" "}
+              <span className="muted">
+                Most validations are failing — usually a missing LLM key for the
+                sidecar. Check Integrations.
+              </span>
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+/* ---------------------------------------------------------------- */
+
+function Audit() {
+  const [items, setItems] = useState<
+    { id: number; action: string; target: Record<string, unknown>; created_at: string }[] | null
+  >(null);
+
+  useEffect(() => {
+    authFetch("/v1/admin/audit-log")
+      .then((r) => (r.ok ? r.json() : { items: [] }))
+      .then((d) => setItems(d.items ?? []))
+      .catch(() => setItems([]));
+  }, []);
+
+  if (!items) return <p className="dim">Loading…</p>;
+
+  return (
+    <section className="card card--flush">
+      <div className="card__head">
+        <h3 className="card__title">Audit log</h3>
+        <span className="t-2xs dim">insert-only</span>
+      </div>
+      {items.length ? (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th scope="col">Action</th>
+                <th scope="col">Target</th>
+                <th scope="col" className="tr">When</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((a) => (
+                <tr key={a.id}>
+                  <td className="table__sym">{a.action}</td>
+                  <td className="t-xs dim truncate" style={{ maxWidth: "22rem" }}>
+                    {JSON.stringify(a.target)}
+                  </td>
+                  <td className="num tr">{relTime(a.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="empty" style={{ padding: "var(--sp-8)" }}>
+          <p className="empty__body">Nothing recorded yet.</p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- */
 
 export default function AdminPage() {
   const router = useRouter();
   const [allowed, setAllowed] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<Tab>("Integrations");
-  const [flash, setFlash] = useState<string | null>(null);
+  const [section, setSection] = useState<Section>("Integrations");
 
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
@@ -29,780 +759,55 @@ export default function AdminPage() {
       .catch(() => setAllowed(false));
   }, [router]);
 
-  function saved(msg = "Saved") {
-    setFlash(msg);
-    setTimeout(() => setFlash(null), 2000);
+  if (allowed === null) return <p className="dim">Loading…</p>;
+  if (!allowed) {
+    return (
+      <section className="card">
+        <div className="empty">
+          <p className="empty__title">Admin only</p>
+          <p className="empty__body">
+            This surface configures the desk for everyone in the workspace.
+          </p>
+        </div>
+      </section>
+    );
   }
 
-  if (allowed === null) return <p style={{ color: "var(--ink-3)" }}>Checking access…</p>;
-  if (!allowed)
-    return (
-      <div className="glass p-8">
-        <h1 className="font-display text-xl mb-1">Admin access required</h1>
-        <p className="text-sm" style={{ color: "var(--ink-2)" }}>
-          Your account doesn't have the admin role for this workspace.
-        </p>
-      </div>
-    );
-
   return (
-    <div className="flex flex-col gap-4">
-      <div className="glass flex flex-wrap items-center gap-1 px-3 py-2">
-        <h1 className="font-display mr-3 text-xl">Admin</h1>
-        {TABS.map((t) => (
+    <>
+      <div className="page-head">
+        <div>
+          <p className="label">Operate</p>
+          <h1 className="page-head__title mt-1">Admin</h1>
+          <p className="page-head__sub">
+            Keys, models, members and the record of what changed.
+          </p>
+        </div>
+      </div>
+
+      <div className="tabs" role="tablist" aria-label="Admin sections">
+        {SECTIONS.map((s) => (
           <button
-            key={t}
+            key={s}
             type="button"
-            onClick={() => setTab(t)}
-            className="rounded-lg px-3 py-1 text-sm"
-            style={
-              tab === t
-                ? { background: "var(--steel)", color: "var(--ground)", fontWeight: 600 }
-                : { color: "var(--ink-2)" }
-            }
+            role="tab"
+            className="tabs__tab"
+            aria-selected={section === s}
+            onClick={() => setSection(s)}
           >
-            {t}
+            {s}
           </button>
         ))}
-        {flash && <span className="ml-auto text-xs" style={{ color: "var(--gain)" }}>{flash} ✓</span>}
       </div>
-      {tab === "Integrations" && <IntegrationsTab onSaved={saved} />}
-      {tab === "Branding" && <BrandingTab onSaved={saved} />}
-      {tab === "Users" && <UsersTab onSaved={saved} />}
-      {tab === "Engine" && <EngineTab onSaved={saved} />}
-      {tab === "Keys" && <KeysTab onSaved={saved} />}
-      {tab === "Templates" && <TemplatesTab onSaved={saved} />}
-      {tab === "Usage" && <UsageTab />}
-      {tab === "Audit" && <AuditTab />}
-    </div>
-  );
-}
 
-// ── Integrations (PS-A: every external key, one checklist) ────────────
-
-type IntegrationCard = {
-  slug: string; name: string; category: string; env_var: string | null;
-  required_level: "required" | "conditional" | "optional"; condition?: string;
-  signup_url?: string | null; pointer?: string; purpose: string;
-  consumers: string[]; test?: string | null; generate?: boolean;
-  hot_reload?: boolean; reload_note?: string; rate_limit_note?: string;
-  configured: boolean; source: "registry" | "env" | null;
-  value_last4: string | null; verified_at: string | null;
-  verify_error: string | null;
-};
-
-const LEVEL_STYLE: Record<string, { color: string; label: string }> = {
-  required: { color: "var(--loss)", label: "REQUIRED" },
-  conditional: { color: "var(--gold)", label: "CONDITIONAL" },
-  optional: { color: "var(--ink-3)", label: "OPTIONAL" },
-};
-
-function IntegrationsTab({ onSaved }: { onSaved: () => void }) {
-  const [items, setItems] = useState<IntegrationCard[]>([]);
-  const [inputs, setInputs] = useState<Record<string, string>>({});
-  const [testing, setTesting] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<Record<string, string>>({});
-  const [generated, setGenerated] = useState<Record<string, string>>({});
-
-  const load = useCallback(() => {
-    authFetch("/v1/admin/integrations").then((r) => r.json())
-      .then((d) => setItems(d.items ?? [])).catch(() => {});
-  }, []);
-  useEffect(load, [load]);
-
-  async function save(slug: string) {
-    const value = inputs[slug];
-    if (!value) return;
-    const res = await authFetch(`/v1/admin/integrations/${slug}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ value }),
-    });
-    if (res.ok) {
-      const b = await res.json();
-      setInputs((s) => ({ ...s, [slug]: "" }));
-      onSaved();
-      if (!b.hot_reload && b.reload_note) {
-        setTestResult((s) => ({ ...s, [slug]: `saved — ${b.reload_note}` }));
-      }
-      load();
-    }
-  }
-
-  async function clear(slug: string) {
-    await authFetch(`/v1/admin/integrations/${slug}`, { method: "DELETE" });
-    load();
-  }
-
-  async function runTest(slug: string) {
-    setTesting(slug);
-    const res = await authFetch(`/v1/admin/integrations/${slug}/test`, { method: "POST" });
-    const b = await res.json();
-    setTesting(null);
-    setTestResult((s) => ({
-      ...s,
-      [slug]: res.ok ? (b.ok ? "✓ verified" : `✗ ${b.error}`) : `✗ ${b.detail}`,
-    }));
-    load();
-  }
-
-  async function generate(slug: string) {
-    const res = await authFetch(`/v1/admin/integrations/${slug}/generate`, { method: "POST" });
-    const b = await res.json();
-    setGenerated((s) => ({
-      ...s,
-      [slug]: res.ok
-        ? (b.token ? `${b.token}\n${b.note}` : `public: ${b.public_key}\nprivate: ${b.private_key}\n${b.note}`)
-        : `✗ ${b.detail}`,
-    }));
-  }
-
-  const categories = [...new Set(items.map((i) => i.category))];
-  const required = items.filter((i) => i.required_level === "required");
-  const readyCount = required.filter((i) => i.configured).length;
-
-  return (
-    <Section>
-      <div className="flex items-center gap-3">
-        <h2 className="font-display text-lg font-semibold">Integrations</h2>
-        <span className="rounded-full px-2.5 py-0.5 font-mono text-xs"
-          style={readyCount === required.length
-            ? { color: "var(--gain)", background: "color-mix(in srgb, var(--gain) 12%, transparent)" }
-            : { color: "var(--gold)", background: "color-mix(in srgb, var(--gold) 14%, transparent)" }}>
-          {readyCount}/{required.length} required configured
-        </span>
-      </div>
-      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
-        Every external key the platform consumes, mapped to what uses it. Work
-        top to bottom: sign up, paste, save, test. Registry values override
-        <code> .env</code> and hot-reload where marked.
-      </p>
-      {categories.map((cat) => (
-        <div key={cat} className="flex flex-col gap-2">
-          <h3 className="mt-2 text-sm font-semibold">{cat}</h3>
-          {items.filter((i) => i.category === cat).map((i) => {
-            const lvl = LEVEL_STYLE[i.required_level];
-            return (
-              <div key={i.slug} className="flex flex-col gap-1.5 rounded-xl p-3"
-                   style={{ background: "color-mix(in srgb, var(--steel) 6%, transparent)" }}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-semibold">{i.name}</span>
-                  <span className="rounded-full px-2 py-0.5 text-[9px] font-bold tracking-wider"
-                        style={{ color: lvl.color, background: `color-mix(in srgb, ${lvl.color} 12%, transparent)` }}
-                        title={i.condition}>
-                    {lvl.label}{i.condition ? " *" : ""}
-                  </span>
-                  {i.configured ? (
-                    <span className="font-mono text-[10px]" style={{ color: "var(--gain)" }}>
-                      ● {i.source === "registry" ? `saved ····${i.value_last4}` : "from .env"}
-                      {i.verified_at ? " · verified" : ""}
-                    </span>
-                  ) : (
-                    <span className="font-mono text-[10px]" style={{ color: "var(--ink-3)" }}>○ not set</span>
-                  )}
-                  <span className="ml-auto flex gap-2 text-[11px]">
-                    {i.signup_url && (
-                      <a href={i.signup_url} target="_blank" rel="noopener noreferrer"
-                         className="underline" style={{ color: "var(--steel)" }}>get a key ↗</a>
-                    )}
-                    {i.pointer && <span style={{ color: "var(--ink-3)" }}>managed in {i.pointer}</span>}
-                  </span>
-                </div>
-                <p className="text-xs" style={{ color: "var(--ink-2)" }}>{i.purpose}</p>
-                <div className="flex flex-wrap gap-1">
-                  {i.consumers.map((c) => (
-                    <span key={c} className="rounded-full px-2 py-0.5 text-[9px] font-mono"
-                          style={{ background: "color-mix(in srgb, var(--steel) 12%, transparent)", color: "var(--ink-2)" }}>
-                      {c}
-                    </span>
-                  ))}
-                </div>
-                {i.rate_limit_note && (
-                  <span className="text-[10px]" style={{ color: "var(--gold)" }}>⚠ {i.rate_limit_note}</span>
-                )}
-                {!i.pointer && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {!i.generate && (
-                      <input
-                        type="password" value={inputs[i.slug] ?? ""}
-                        onChange={(e) => setInputs((s) => ({ ...s, [i.slug]: e.target.value }))}
-                        placeholder={i.env_var ? `${i.env_var} value` : "value"}
-                        className={inputCls + " flex-1 min-w-[180px]"} autoComplete="off"
-                      />
-                    )}
-                    {!i.generate && (
-                      <button type="button" onClick={() => save(i.slug)}
-                              disabled={!inputs[i.slug]} className={btnCls} style={btnStyle}>
-                        Save
-                      </button>
-                    )}
-                    {i.generate && (
-                      <button type="button" onClick={() => generate(i.slug)}
-                              className={btnCls} style={btnStyle}>
-                        Generate
-                      </button>
-                    )}
-                    {i.test && i.configured && (
-                      <button type="button" onClick={() => runTest(i.slug)}
-                              disabled={testing === i.slug}
-                              className={btnCls}
-                              style={{ background: "color-mix(in srgb, var(--gold) 20%, transparent)", color: "var(--ink-1)" }}>
-                        {testing === i.slug ? "Testing…" : "Test"}
-                      </button>
-                    )}
-                    {i.source === "registry" && (
-                      <button type="button" onClick={() => clear(i.slug)}
-                              className="text-xs underline" style={{ color: "var(--loss)" }}>
-                        clear
-                      </button>
-                    )}
-                  </div>
-                )}
-                {testResult[i.slug] && (
-                  <span className="font-mono text-[11px]"
-                        style={{ color: testResult[i.slug].startsWith("✓") ? "var(--gain)"
-                                 : testResult[i.slug].startsWith("saved") ? "var(--gold)" : "var(--loss)" }}>
-                    {testResult[i.slug]}
-                  </span>
-                )}
-                {i.verify_error && !testResult[i.slug] && (
-                  <span className="font-mono text-[11px]" style={{ color: "var(--loss)" }}>
-                    last test: ✗ {i.verify_error}
-                  </span>
-                )}
-                {generated[i.slug] && (
-                  <pre className="overflow-x-auto rounded-lg p-2 text-[10px]"
-                       style={{ background: "color-mix(in srgb, var(--steel) 10%, transparent)" }}>
-                    {generated[i.slug]}
-                  </pre>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ))}
-    </Section>
-  );
-}
-
-// ── Branding ──────────────────────────────────────────────────────────
-
-const FLAG_LABELS: Record<string, string> = {
-  markets: "Markets overview page (retired to the Terminal by default)",
-};
-
-function FeatureFlags() {
-  const [flags, setFlags] = useState<Record<string, boolean> | null>(null);
-  useEffect(() => {
-    authFetch("/v1/admin/flags").then((r) => r.json())
-      .then((d) => setFlags(d.flags)).catch(() => {});
-  }, []);
-  async function toggle(flag: string, enabled: boolean) {
-    await authFetch("/v1/admin/flags", {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ flag, enabled }),
-    });
-    setFlags((s) => ({ ...(s ?? {}), [flag]: enabled }));
-  }
-  if (!flags) return null;
-  return (
-    <div className="mt-4 flex flex-col gap-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
-      <h3 className="text-sm font-semibold">Surfaces</h3>
-      <p className="text-[11px]" style={{ color: "var(--ink-3)" }}>
-        Retired surfaces are hidden but not deleted — flip a flag to restore one
-        instantly (reload the app to see the nav change).
-      </p>
-      {Object.entries(flags).map(([flag, enabled]) => (
-        <label key={flag} className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={enabled}
-                 onChange={(e) => toggle(flag, e.target.checked)} />
-          <span>{FLAG_LABELS[flag] ?? flag}</span>
-          <span className="font-mono text-[10px]" style={{ color: enabled ? "var(--gain)" : "var(--ink-3)" }}>
-            {enabled ? "enabled" : "retired"}
-          </span>
-        </label>
-      ))}
-    </div>
-  );
-}
-
-function BrandingTab({ onSaved }: { onSaved: () => void }) {
-  const [brand, setBrand] = useState("");
-  const [steel, setSteel] = useState("#4a6b8a");
-  const [gold, setGold] = useState("#b08a3e");
-
-  useEffect(() => {
-    authFetch("/v1/admin/branding").then((r) => r.json()).then((b) => {
-      setBrand(b.brand_name);
-      setSteel(b.theme_tokens["--steel"] ?? "#4a6b8a");
-      setGold(b.theme_tokens["--gold"] ?? "#b08a3e");
-    });
-  }, []);
-
-  // Live preview: paint the whole app shell before saving.
-  useEffect(() => {
-    document.documentElement.style.setProperty("--steel", steel);
-    document.documentElement.style.setProperty("--gold", gold);
-    return () => {
-      document.documentElement.style.removeProperty("--steel");
-      document.documentElement.style.removeProperty("--gold");
-    };
-  }, [steel, gold]);
-
-  async function save() {
-    await authFetch("/v1/admin/branding", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        brand_name: brand,
-        theme_tokens: { "--steel": steel, "--gold": gold },
-      }),
-    });
-    onSaved();
-  }
-
-  return (
-    <Section>
-      <h2 className="font-display text-lg font-semibold">Branding</h2>
-      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
-        Changes preview live on this page; Save applies them to every user on
-        next page load — no redeploy.
-      </p>
-      <label className="flex items-center gap-3 text-sm">
-        Brand name
-        <input value={brand} onChange={(e) => setBrand(e.target.value)} className={`${inputCls} w-64`} />
-      </label>
-      <label className="flex items-center gap-3 text-sm">
-        Primary (steel)
-        <input type="color" value={steel} onChange={(e) => setSteel(e.target.value)} aria-label="Primary color" />
-        <span className="font-mono text-xs">{steel}</span>
-      </label>
-      <label className="flex items-center gap-3 text-sm">
-        Accent (gold)
-        <input type="color" value={gold} onChange={(e) => setGold(e.target.value)} aria-label="Accent color" />
-        <span className="font-mono text-xs">{gold}</span>
-      </label>
-      <div className="glass flex items-center gap-4 p-4" style={{ borderColor: "var(--gold)" }}>
-        <span className="font-display text-lg">{brand || "Brand"}</span>
-        <span style={{ color: "var(--gold)" }}>★★★★☆</span>
-        <button type="button" className={btnCls} style={btnStyle}>Sample button</button>
-      </div>
-      <button type="button" onClick={save} className={`${btnCls} self-start`} style={btnStyle}>
-        Save branding
-      </button>
-      <FeatureFlags />
-    </Section>
-  );
-}
-
-// ── Users ─────────────────────────────────────────────────────────────
-
-type UserRow = { user_id: string; email: string; role: string; is_active: boolean };
-
-function UsersTab({ onSaved }: { onSaved: () => void }) {
-  const [users, setUsers] = useState<UserRow[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const load = useCallback(
-    () => authFetch("/v1/admin/users").then((r) => r.json()).then((d) => setUsers(d.items)),
-    [],
-  );
-  useEffect(() => { load(); }, [load]);
-
-  async function setRole(user_id: string, role: string) {
-    setError(null);
-    const res = await authFetch(`/v1/admin/users/${user_id}/role`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ role }),
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      setError(typeof body.detail === "string" ? body.detail : "update failed");
-    } else onSaved();
-    load();
-  }
-
-  return (
-    <Section>
-      <h2 className="font-display text-lg font-semibold">Users & roles</h2>
-      {error && <p className="text-sm" style={{ color: "var(--loss)" }}>{error}</p>}
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="text-left text-[10px] uppercase tracking-widest" style={{ color: "var(--ink-3)" }}>
-            <th className="pb-2">Email</th><th>Role</th>
-          </tr>
-        </thead>
-        <tbody>
-          {users.map((u) => (
-            <tr key={u.user_id} className="border-t" style={{ borderColor: "var(--border)" }}>
-              <td className="py-2">{u.email}</td>
-              <td>
-                <select
-                  value={u.role}
-                  onChange={(e) => setRole(u.user_id, e.target.value)}
-                  className={inputCls}
-                  aria-label={`Role for ${u.email}`}
-                >
-                  {["viewer", "member", "admin", "super_admin"].map((r) => (
-                    <option key={r} value={r}>{r}</option>
-                  ))}
-                </select>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Section>
-  );
-}
-
-// ── Engine ────────────────────────────────────────────────────────────
-
-function EngineTab({ onSaved }: { onSaved: () => void }) {
-  const [cfg, setCfg] = useState<Record<string, unknown> | null>(null);
-
-  useEffect(() => {
-    authFetch("/v1/admin/llm-config").then((r) => r.json()).then(setCfg);
-  }, []);
-
-  if (!cfg) return null;
-
-  async function save() {
-    await authFetch("/v1/admin/llm-config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        llm_provider: cfg!.llm_provider,
-        deep_think_llm: cfg!.deep_think_llm,
-        quick_think_llm: cfg!.quick_think_llm,
-        max_debate_rounds: Number(cfg!.max_debate_rounds),
-        monthly_spend_cap_usd: cfg!.monthly_spend_cap_usd ? Number(cfg!.monthly_spend_cap_usd) : null,
-      }),
-    });
-    onSaved();
-  }
-
-  const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-    setCfg({ ...cfg, [k]: e.target.value });
-
-  return (
-    <Section>
-      <h2 className="font-display text-lg font-semibold">Engine (LLM) configuration</h2>
-      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
-        Applies to every real-engine run in this workspace. Deep-think handles the
-        debate judge and Portfolio Manager; quick-think does data summarization.
-      </p>
-      <label className="flex items-center gap-3 text-sm">
-        Provider
-        <select value={String(cfg.llm_provider)} onChange={set("llm_provider")} className={inputCls}>
-          {(cfg.providers as string[]).map((pr) => <option key={pr} value={pr}>{pr}</option>)}
-        </select>
-      </label>
-      <label className="flex items-center gap-3 text-sm">
-        Deep-think model
-        <input value={String(cfg.deep_think_llm)} onChange={set("deep_think_llm")} className={`${inputCls} w-72 font-mono`} />
-      </label>
-      <label className="flex items-center gap-3 text-sm">
-        Quick-think model
-        <input value={String(cfg.quick_think_llm)} onChange={set("quick_think_llm")} className={`${inputCls} w-72 font-mono`} />
-      </label>
-      <label className="flex items-center gap-3 text-sm">
-        Debate rounds
-        <select value={String(cfg.max_debate_rounds)} onChange={set("max_debate_rounds")} className={inputCls}>
-          {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-      </label>
-      <label className="flex items-center gap-3 text-sm">
-        Monthly spend cap (USD, blank = none)
-        <input type="number" min="0" value={cfg.monthly_spend_cap_usd == null ? "" : String(cfg.monthly_spend_cap_usd)}
-          onChange={(e) => setCfg({ ...cfg, monthly_spend_cap_usd: e.target.value || null })}
-          className={`${inputCls} w-28 font-mono`} />
-      </label>
-      <button type="button" onClick={save} className={`${btnCls} self-start`} style={btnStyle}>
-        Save engine config
-      </button>
-    </Section>
-  );
-}
-
-// ── Keys ──────────────────────────────────────────────────────────────
-
-function KeysTab({ onSaved }: { onSaved: () => void }) {
-  const [items, setItems] = useState<{ provider: string; key_last4: string }[]>([]);
-  const [provider, setProvider] = useState("anthropic");
-  const [key, setKey] = useState("");
-  const load = useCallback(
-    () => authFetch("/v1/admin/provider-keys").then((r) => r.json()).then((d) => setItems(d.items)),
-    [],
-  );
-  useEffect(() => { load(); }, [load]);
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    await authFetch("/v1/admin/provider-keys", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider, key }),
-    });
-    setKey("");
-    onSaved();
-    load();
-  }
-
-  return (
-    <Section>
-      <h2 className="font-display text-lg font-semibold">Provider keys</h2>
-      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
-        Encrypted at rest (AES-GCM). Write-only — values are never shown again.
-      </p>
-      <form onSubmit={save} className="flex flex-wrap items-center gap-2">
-        <select value={provider} onChange={(e) => setProvider(e.target.value)} className={inputCls} aria-label="Provider">
-          {["anthropic", "openai", "google", "deepseek", "openrouter", "ollama",
-            "alpha_vantage", "polygon", "finnhub"].map((pr) => (
-            <option key={pr} value={pr}>{pr}</option>
-          ))}
-        </select>
-        <input required type="password" value={key} onChange={(e) => setKey(e.target.value)}
-          placeholder="Paste key" className={`${inputCls} w-72 font-mono`} aria-label="API key" />
-        <button type="submit" className={btnCls} style={btnStyle}>Store key</button>
-      </form>
-      <ul className="flex flex-col gap-1 text-sm">
-        {items.map((k) => (
-          <li key={k.provider} className="flex items-center gap-3">
-            <span className="font-mono">{k.provider}</span>
-            <span style={{ color: "var(--ink-3)" }}>••••{k.key_last4}</span>
-            <button
-              type="button"
-              onClick={async () => {
-                await authFetch(`/v1/admin/provider-keys/${k.provider}`, { method: "DELETE" });
-                load();
-              }}
-              className="text-xs underline"
-              style={{ color: "var(--ink-3)" }}
-            >
-              remove
-            </button>
-          </li>
-        ))}
-      </ul>
-    </Section>
-  );
-}
-
-// ── Templates ─────────────────────────────────────────────────────────
-
-type Template = { notif_type: string; title_tmpl: string | null; body_tmpl: string | null; customized: boolean };
-
-function TemplatesTab({ onSaved }: { onSaved: () => void }) {
-  const [items, setItems] = useState<Template[]>([]);
-  const [variables, setVariables] = useState<string[]>([]);
-  const [editing, setEditing] = useState<{ notif_type: string; title: string; body: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(
-    () => authFetch("/v1/admin/templates").then((r) => r.json()).then((d) => {
-      setItems(d.items); setVariables(d.variables);
-    }),
-    [],
-  );
-  useEffect(() => { load(); }, [load]);
-
-  async function save() {
-    if (!editing) return;
-    setError(null);
-    const res = await authFetch("/v1/admin/templates", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        notif_type: editing.notif_type,
-        title_tmpl: editing.title,
-        body_tmpl: editing.body,
-      }),
-    });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      setError(typeof body.detail === "string" ? body.detail : "invalid template");
-      return;
-    }
-    setEditing(null);
-    onSaved();
-    load();
-  }
-
-  return (
-    <Section>
-      <h2 className="font-display text-lg font-semibold">Notification templates</h2>
-      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
-        Variables: {variables.map((v) => `{${v}}`).join(" ")} · the research-not-advice
-        footer is always appended and cannot be removed.
-      </p>
-      {items.map((t) => (
-        <div key={t.notif_type} className="border-t pt-2" style={{ borderColor: "var(--border)" }}>
-          <div className="flex items-center gap-3 text-sm">
-            <span className="font-mono">{t.notif_type}</span>
-            <span className="text-xs" style={{ color: t.customized ? "var(--gold)" : "var(--ink-3)" }}>
-              {t.customized ? "customized" : "platform default"}
-            </span>
-            <button
-              type="button"
-              className="ml-auto text-xs underline"
-              style={{ color: "var(--steel)" }}
-              onClick={() =>
-                setEditing({
-                  notif_type: t.notif_type,
-                  title: t.title_tmpl ?? "Your {ticker} deep-dive is ready",
-                  body: t.body_tmpl ?? "Portfolio Manager rating: {action} ({rating}/5)",
-                })
-              }
-            >
-              edit
-            </button>
-            {t.customized && (
-              <button
-                type="button"
-                className="text-xs underline"
-                style={{ color: "var(--ink-3)" }}
-                onClick={async () => {
-                  await authFetch(`/v1/admin/templates/${t.notif_type}`, { method: "DELETE" });
-                  onSaved(); load();
-                }}
-              >
-                reset
-              </button>
-            )}
-          </div>
-          {editing?.notif_type === t.notif_type && (
-            <div className="mt-2 flex flex-col gap-2">
-              <input value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })}
-                className={inputCls} aria-label="Title template" />
-              <textarea value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })}
-                className={`${inputCls} h-20`} aria-label="Body template" />
-              {error && <p className="text-xs" style={{ color: "var(--loss)" }}>{error}</p>}
-              <span className="flex gap-2">
-                <button type="button" onClick={save} className={btnCls} style={btnStyle}>Save</button>
-                <button type="button" onClick={() => setEditing(null)} className="text-xs underline" style={{ color: "var(--ink-3)" }}>
-                  cancel
-                </button>
-              </span>
-            </div>
-          )}
-        </div>
-      ))}
-    </Section>
-  );
-}
-
-// ── Usage & Audit ─────────────────────────────────────────────────────
-
-function UsageTab() {
-  const [usage, setUsage] = useState<{
-    per_day: { day: string; runs: number }[];
-    by_status: Record<string, number>;
-    cost_usd_30d: number;
-  } | null>(null);
-  useEffect(() => {
-    authFetch("/v1/admin/usage").then((r) => r.json()).then(setUsage);
-  }, []);
-  if (!usage) return null;
-  const max = Math.max(1, ...usage.per_day.map((d) => d.runs));
-  return (
-    <Section>
-      <h2 className="font-display text-lg font-semibold">Usage — last 30 days</h2>
-      <div className="flex flex-wrap gap-6 text-sm">
-        {Object.entries(usage.by_status).map(([s, n]) => (
-          <span key={s}>{s}: <b className="font-mono">{n}</b></span>
-        ))}
-        <span>engine cost: <b className="font-mono">${usage.cost_usd_30d}</b></span>
-      </div>
-      <div className="flex h-24 items-end gap-1">
-        {usage.per_day.map((d) => (
-          <div key={d.day} title={`${d.day}: ${d.runs}`} className="flex-1 rounded-t"
-            style={{ height: `${(d.runs / max) * 100}%`, background: "var(--steel)", minWidth: 3 }} />
-        ))}
-      </div>
-      <p className="text-xs" style={{ color: "var(--ink-3)" }}>
-        Full cost/latency analytics arrive with the observability phase (Langfuse).
-      </p>
-      <ValidationStats />
-      <ServiceHealth />
-    </Section>
-  );
-}
-
-function ServiceHealth() {
-  const [services, setServices] = useState<Record<string, { healthy: boolean; latency_ms?: number; error?: string }> | null>(null);
-  useEffect(() => {
-    authFetch("/v1/admin/services").then((r) => r.json()).then(setServices).catch(() => {});
-  }, []);
-  if (!services) return null;
-  return (
-    <div className="flex flex-col gap-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
-      <h3 className="text-sm font-semibold">Sidecar services</h3>
-      <div className="flex flex-wrap gap-6 text-sm">
-        {Object.entries(services).map(([name, s]) => (
-          <span key={name} className="flex items-center gap-1.5">
-            <span aria-hidden style={{ color: s.healthy ? "var(--gain)" : "var(--loss)" }}>●</span>
-            {name}
-            <span className="font-mono text-xs" style={{ color: "var(--ink-3)" }}>
-              {s.healthy ? `${s.latency_ms}ms` : (s.error ?? "down")}
-            </span>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ValidationStats() {
-  const [stats, setStats] = useState<{
-    by_status: Record<string, number>;
-    total: number;
-    failure_rate: number | null;
-    cache_hit_rate: number | null;
-    avg_duration_seconds: number | null;
-    quota_per_day: number;
-    quota_used_today: number;
-  } | null>(null);
-  useEffect(() => {
-    authFetch("/v1/admin/validation-stats").then((r) => r.json()).then(setStats);
-  }, []);
-  if (!stats) return null;
-  const pct = (v: number | null) => (v != null ? `${(v * 100).toFixed(1)}%` : "—");
-  return (
-    <div className="flex flex-col gap-2 border-t pt-3" style={{ borderColor: "var(--border)" }}>
-      <h3 className="text-sm font-semibold">Quant validations (Vibe-Trading sidecar)</h3>
-      <div className="flex flex-wrap gap-6 text-sm">
-        {Object.entries(stats.by_status).map(([s, n]) => (
-          <span key={s}>{s}: <b className="font-mono">{n}</b></span>
-        ))}
-        <span>failure rate: <b className="font-mono">{pct(stats.failure_rate)}</b></span>
-        <span>cache hits: <b className="font-mono">{pct(stats.cache_hit_rate)}</b></span>
-        <span>avg run: <b className="font-mono">{stats.avg_duration_seconds != null ? `${stats.avg_duration_seconds}s` : "—"}</b></span>
-        <span>quota today: <b className="font-mono">{stats.quota_used_today}/{stats.quota_per_day}</b></span>
-      </div>
-    </div>
-  );
-}
-
-function AuditTab() {
-  const [items, setItems] = useState<{ id: number; action: string; target: Record<string, unknown>; created_at: string }[]>([]);
-  useEffect(() => {
-    authFetch("/v1/admin/audit-log").then((r) => r.json()).then((d) => setItems(d.items));
-  }, []);
-  return (
-    <Section>
-      <h2 className="font-display text-lg font-semibold">Audit log</h2>
-      <ul className="flex flex-col gap-1 text-xs">
-        {items.map((a) => (
-          <li key={a.id} className="flex gap-3">
-            <span className="font-mono" style={{ color: "var(--ink-3)" }}>
-              {new Date(a.created_at).toLocaleString()}
-            </span>
-            <span className="font-semibold">{a.action}</span>
-            <span style={{ color: "var(--ink-2)" }}>{JSON.stringify(a.target)}</span>
-          </li>
-        ))}
-        {items.length === 0 && <li style={{ color: "var(--ink-3)" }}>No admin actions recorded yet.</li>}
-      </ul>
-    </Section>
+      {section === "Integrations" ? <Integrations /> : null}
+      {section === "Flags" ? <Flags /> : null}
+      {section === "Branding" ? <Branding /> : null}
+      {section === "Engine" ? <Engine /> : null}
+      {section === "Users" ? <Users /> : null}
+      {section === "Templates" ? <Templates /> : null}
+      {section === "Health" ? <Health /> : null}
+      {section === "Audit" ? <Audit /> : null}
+    </>
   );
 }
