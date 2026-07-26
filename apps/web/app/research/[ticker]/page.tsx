@@ -2,61 +2,65 @@
 
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import AssetBadge from "../../../components/AssetBadge";
-import Disclaimer from "../../../components/Disclaimer";
-import SessionClock from "../../../components/SessionClock";
-import { AssetClass, hasPips } from "../../../lib/instruments";
 import PriceChart from "../../../components/PriceChart";
-import { API, authFetch, getToken } from "../../../lib/auth";
+import { authFetch, getToken } from "../../../lib/auth";
+import { relTime, shortDate } from "../../../lib/format";
+import type { AssetClass } from "../../../lib/instruments";
+
+/* Research — everything the desk knows about one instrument.
+
+   Generalised across asset classes: the mockup's research terminal was
+   NVDA-specific and carried a hardcoded brand colour. Nothing here assumes
+   equities; an FX pair has no earnings desk and says so. */
+
+type Sections = {
+  fundamentals?: string;
+  technical?: string;
+  news?: string;
+  sentiment?: string;
+  risk?: Record<string, unknown>;
+  proposal?: Record<string, unknown>;
+  debate?: unknown[];
+  debate_verdict?: Record<string, unknown>;
+};
 
 type Decision = {
-  rating?: number;
-  action?: string;
-  confidence?: number;
-  thesis_summary?: string;
-  key_risks?: string[];
-  horizon?: string;
-  raw?: string;
+  action?: string; rating?: number; confidence?: number;
+  horizon?: string; key_risks?: string[]; thesis_summary?: string;
 };
 
 type ReportFull = {
-  analysis_id: string;
-  asset_class?: AssetClass;
-  trade_date: string;
-  created_at: string;
-  decision: Decision;
-  sections: {
-    fundamentals?: string;
-    technical?: string;
-    news?: string;
-    sentiment?: string;
-    debate?: { round: number; of: number; bull_summary: string; bear_summary: string }[];
-    risk?: Record<string, string>;
-  };
+  id: string; analysis_id: string; ticker: string;
+  asset_class?: AssetClass; trade_date: string; created_at: string;
+  decision: Decision; sections: Sections;
 };
 
-type HistoryRow = { analysis_id: string; trade_date: string; created_at: string; decision: Decision };
+type HistoryRow = {
+  id: string; analysis_id: string; trade_date: string; created_at: string;
+  decision?: Decision;
+};
+
+const TIMEFRAMES = ["15m", "1h", "4h", "1d"] as const;
 
 const ACTION_LABEL: Record<string, string> = {
   strong_buy: "STRONG BUY", buy: "BUY", hold: "HOLD",
   sell: "SELL", strong_sell: "STRONG SELL",
 };
 
-const SECTION_TITLES: [keyof ReportFull["sections"], string][] = [
-  ["fundamentals", "Fundamental Analysis"],
-  ["technical", "Technical Analysis"],
-  ["news", "News Analysis"],
-  ["sentiment", "Sentiment Analysis"],
+/* Which analyst desks are meaningful for this asset class. An FX pair has no
+   filings to read; saying "no fundamentals" there would be a false negative. */
+const DESKS: { key: keyof Sections; label: string; classes: string[] | null }[] = [
+  { key: "technical", label: "Technical", classes: null },
+  { key: "fundamentals", label: "Fundamentals", classes: ["equity", "index"] },
+  { key: "news", label: "News", classes: null },
+  { key: "sentiment", label: "Sentiment", classes: null },
 ];
 
-function Stars({ rating }: { rating?: number }) {
-  if (!rating) return null;
-  return (
-    <span className="text-lg" style={{ color: "var(--gold)" }}>
-      {"★".repeat(rating)}
-      <span style={{ color: "var(--border)" }}>{"★".repeat(5 - rating)}</span>
-    </span>
-  );
+function actionTone(a?: string) {
+  if (!a) return "neutral";
+  if (a.includes("buy")) return "gain";
+  if (a.includes("sell")) return "loss";
+  return "neutral";
 }
 
 export default function ResearchPage() {
@@ -66,34 +70,29 @@ export default function ResearchPage() {
   const [latest, setLatest] = useState<ReportFull | null>(null);
   const [history, setHistory] = useState<HistoryRow[]>([]);
   const [watched, setWatched] = useState(false);
-  const [timeframe, setTimeframe] = useState("1d");
+  const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>("1d");
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     const res = await authFetch(`/v1/research/${ticker}`);
     const body = await res.json();
-    setLatest(body.latest);
+    setLatest(body.latest ?? null);
     setHistory(body.history ?? []);
     setLoaded(true);
-    const wl = await (await authFetch(`/v1/watchlist`)).json();
-    setWatched(
-      (wl.items ?? []).some((i: { ticker: string }) => i.ticker === ticker),
-    );
+    const wl = await (await authFetch("/v1/watchlist")).json();
+    setWatched((wl.items ?? []).some((i: { ticker: string }) => i.ticker === ticker));
   }, [ticker]);
 
   useEffect(() => {
-    if (!getToken()) {
-      router.push("/login");
-      return;
-    }
+    if (!getToken()) { router.push("/login"); return; }
     load().catch(() => setLoaded(true));
   }, [load, router]);
 
   async function runAnalysis() {
     setBusy(true);
     try {
-      const res = await authFetch(`/v1/analyses`, {
+      const res = await authFetch("/v1/analyses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ticker, timeframe }),
@@ -108,187 +107,233 @@ export default function ResearchPage() {
   }
 
   async function toggleWatch() {
-    setWatched(!watched);
-    await authFetch(`/v1/watchlist/${ticker}`, {
-      method: watched ? "DELETE" : "PUT",
-    }).catch(() => setWatched(watched));
+    const next = !watched;
+    setWatched(next);
+    await authFetch(`/v1/watchlist/${ticker}`, { method: next ? "PUT" : "DELETE" })
+      .catch(() => setWatched(!next));
   }
 
-  const decision = latest?.decision ?? {};
+  const d = latest?.decision;
+  const s = latest?.sections ?? {};
+  const cls = latest?.asset_class ?? "equity";
+  const desks = DESKS.filter((x) => !x.classes || x.classes.includes(cls));
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="glass flex flex-wrap items-center gap-4 px-5 py-3">
-        <h1 className="font-display text-2xl font-semibold">{ticker}</h1>
-        <AssetBadge assetClass={latest?.asset_class} />
-        <button
-          type="button"
-          onClick={toggleWatch}
-          className="text-sm underline"
-          style={{ color: watched ? "var(--gold)" : "var(--steel)" }}
-        >
-          {watched ? "★ Watching" : "☆ Add to watchlist"}
-        </button>
-        <span className="ml-auto flex gap-3">
-          {latest && (
-            <a
-              href={`${API}/v1/research/${ticker}/report.pdf?access_token=${encodeURIComponent(getToken() ?? "")}`}
-              className="text-sm underline"
-              style={{ color: "var(--steel)" }}
-            >
-              Export PDF
-            </a>
-          )}
-          <button
-            type="button"
-            onClick={runAnalysis}
-            disabled={busy}
-            className="rounded-xl px-4 py-1.5 text-sm font-semibold disabled:opacity-50"
-            style={{ background: "var(--steel)", color: "var(--ground)" }}
-          >
-            {busy ? "Starting…" : `Run ${timeframe.toUpperCase()} analysis`}
-          </button>
-        </span>
-      </div>
-
-      {hasPips(latest?.asset_class) && <SessionClock />}
-
-      <div className="glass p-4">
-        <div className="mb-2 flex gap-1">
-          {["15m", "1h", "4h", "1d"].map((tf) => (
-            <button
-              key={tf}
-              type="button"
-              onClick={() => setTimeframe(tf)}
-              className="rounded-lg px-2.5 py-1 font-mono text-xs"
-              style={
-                timeframe === tf
-                  ? { background: "var(--steel)", color: "var(--ground)", fontWeight: 700 }
-                  : { color: "var(--ink-3)" }
-              }
-            >
-              {tf.toUpperCase()}
-            </button>
-          ))}
-        </div>
-        <PriceChart ticker={ticker} assetClass={latest?.asset_class} interval={timeframe} />
-      </div>
-
-      {!loaded ? (
-        <div className="glass p-8 text-sm" style={{ color: "var(--ink-3)" }}>
-          Loading research…
-        </div>
-      ) : !latest ? (
-        <div className="glass p-8">
-          <p className="font-display text-xl mb-2">No research yet</p>
-          <p className="text-sm" style={{ color: "var(--ink-2)" }}>
-            Run an analysis and the five agent teams will produce the first
-            investment memo for {ticker}.
+    <>
+      <div className="page-head">
+        <div>
+          <p className="label">
+            <a href="/research">Research</a> · {cls}
+          </p>
+          <h1 className="page-head__title mt-1">{ticker}</h1>
+          <p className="page-head__sub">
+            {latest
+              ? `House view from ${shortDate(latest.created_at)} — ${relTime(latest.created_at)}.`
+              : loaded
+                ? "The desk has never studied this instrument."
+                : "Loading the file…"}
           </p>
         </div>
-      ) : (
-        <>
-          <div className="glass border-l-4 p-5" style={{ borderLeftColor: "var(--gold)" }}>
-            <div className="flex flex-wrap items-baseline gap-4">
-              <span className="font-display text-2xl font-semibold">
-                {ACTION_LABEL[decision.action ?? ""] ?? decision.action ?? "—"}
-              </span>
-              <Stars rating={decision.rating} />
-              {decision.confidence != null && (
-                <span className="font-mono text-sm" style={{ color: "var(--ink-2)" }}>
-                  {Math.round(decision.confidence * 100)}% confidence
-                  {decision.horizon ? ` · ${decision.horizon}` : ""}
-                </span>
-              )}
-              <span className="ml-auto text-xs" style={{ color: "var(--ink-3)" }}>
-                analyzed {new Date(latest.created_at).toLocaleString()}
-              </span>
+        <div className="page-head__actions">
+          <button
+            type="button"
+            className={`btn btn--sm ${watched ? "btn--secondary" : "btn--ghost"}`}
+            onClick={toggleWatch}
+            aria-pressed={watched}
+          >
+            {watched ? "★ Watching" : "☆ Watch"}
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary btn--sm"
+            onClick={runAnalysis}
+            disabled={busy}
+          >
+            {busy ? "Starting…" : "Analyse"}
+          </button>
+        </div>
+      </div>
+
+      {/* ---------- The chart ---------- */}
+      <section className="card card--flush" aria-labelledby="chart-h">
+        <div className="card__head">
+          <h2 className="card__title" id="chart-h">The chart</h2>
+          <div className="segmented" role="group" aria-label="Timeframe">
+            {TIMEFRAMES.map((t) => (
+              <button
+                key={t}
+                type="button"
+                className="segmented__btn"
+                aria-pressed={timeframe === t}
+                onClick={() => setTimeframe(t)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="matte" style={{ padding: "0 var(--sp-4) var(--sp-4)" }}>
+          <PriceChart ticker={ticker} assetClass={latest?.asset_class} interval={timeframe} />
+        </div>
+      </section>
+
+      {/* ---------- The house view ---------- */}
+      {d ? (
+        <section className="card card--raised card--accent" aria-labelledby="house-h">
+          <div className="card__head">
+            <div>
+              <p className="label label--accent">The house view</p>
+              <h2 className="card__title mt-1" id="house-h">
+                {ACTION_LABEL[String(d.action)] ?? String(d.action ?? "—")}
+              </h2>
             </div>
-            {(decision.thesis_summary ?? decision.raw) && (
-              <p className="mt-2 text-sm" style={{ color: "var(--ink-2)" }}>
-                {decision.thesis_summary ?? decision.raw}
-              </p>
-            )}
-            {decision.key_risks && decision.key_risks.length > 0 && (
-              <p className="mt-1 text-xs" style={{ color: "var(--ink-3)" }}>
-                Key risks: {decision.key_risks.join(" · ")}
-              </p>
-            )}
+            <div className="row gap-2">
+              <span className={`pill pill--${actionTone(d.action)}`}>
+                Rating {d.rating ?? "—"}/5
+              </span>
+              {d.confidence != null ? (
+                <span className="pill pill--neutral">
+                  {Math.round(d.confidence * 100)}% confident
+                </span>
+              ) : null}
+            </div>
           </div>
 
-          {SECTION_TITLES.map(([key, title]) => {
-            const body = latest.sections[key];
-            if (!body || typeof body !== "string") return null;
+          {d.thesis_summary ? <p className="t-md muted">{d.thesis_summary}</p> : null}
+
+          <div className="row row--wrap gap-2 mt-4">
+            {d.horizon ? <span className="pill pill--outline">Horizon {d.horizon}</span> : null}
+            {(d.key_risks ?? []).map((r) => (
+              <span className="pill pill--warn" key={r}>{r}</span>
+            ))}
+          </div>
+
+          {latest ? (
+            <div className="row gap-2 mt-4">
+              <a className="btn btn--ghost btn--sm" href={`/command-center/${latest.analysis_id}`}>
+                See the reasoning
+              </a>
+            </div>
+          ) : null}
+        </section>
+      ) : loaded ? (
+        <section className="card">
+          <div className="empty">
+            <p className="empty__title">No house view yet</p>
+            <p className="empty__body">
+              Nothing has been analysed for {ticker}. Run the desk on it and the
+              verdict, the debate and every analyst note land here.
+            </p>
+            <button
+              type="button"
+              className="btn btn--primary btn--sm mt-4"
+              onClick={runAnalysis}
+              disabled={busy}
+            >
+              {busy ? "Starting…" : `Analyse ${ticker}`}
+            </button>
+          </div>
+        </section>
+      ) : null}
+
+      {/* ---------- By desk ---------- */}
+      {latest ? (
+        <section className="grid g-2 gap-4" aria-label="Analyst desks">
+          {desks.map((desk) => {
+            const body = s[desk.key];
             return (
-              <section key={key} className="glass p-5">
-                <h2 className="font-display text-lg font-semibold mb-2">{title}</h2>
-                <p className="text-sm leading-relaxed" style={{ color: "var(--ink-2)" }}>
-                  {body}
-                </p>
-              </section>
+              <div className="card" key={desk.key}>
+                <div className="card__head">
+                  <h3 className="card__title">{desk.label}</h3>
+                </div>
+                {typeof body === "string" && body.trim() ? (
+                  <p className="t-md muted">{body}</p>
+                ) : (
+                  <p className="t-sm dim">
+                    This desk did not report on the last run.
+                  </p>
+                )}
+              </div>
             );
           })}
-
-          {latest.sections.debate && latest.sections.debate.length > 0 && (
-            <section className="glass p-5">
-              <h2 className="font-display text-lg font-semibold mb-3">
-                Bull vs Bear Debate
-              </h2>
-              {latest.sections.debate.map((rnd) => (
-                <div
-                  key={rnd.round}
-                  className="mb-3 border-l-2 pl-3"
-                  style={{ borderColor: "var(--gold)" }}
-                >
-                  <p className="text-[10px] font-bold uppercase tracking-wider" style={{ color: "var(--gold)" }}>
-                    Round {rnd.round} of {rnd.of}
-                  </p>
-                  <p className="text-sm" style={{ color: "var(--gain)" }}>🐂 {rnd.bull_summary}</p>
-                  <p className="text-sm" style={{ color: "var(--loss)" }}>🐻 {rnd.bear_summary}</p>
-                </div>
-              ))}
-            </section>
-          )}
-
-          {latest.sections.risk && (
-            <section className="glass p-5">
-              <h2 className="font-display text-lg font-semibold mb-2">Risk Assessment</h2>
-              <p className="text-sm" style={{ color: "var(--ink-2)" }}>
-                {Object.entries(latest.sections.risk)
-                  .filter(([, v]) => v)
-                  .map(([k, v]) => `${k}: ${v}`)
-                  .join(" · ")}
-              </p>
-            </section>
-          )}
-        </>
-      )}
-
-      {history.length > 1 && (
-        <section>
-          <h2 className="text-xs font-semibold uppercase tracking-widest mb-2" style={{ color: "var(--ink-3)" }}>
-            Analysis history
-          </h2>
-          <ul className="flex flex-col gap-2">
-            {history.map((h) => (
-              <li key={h.analysis_id}>
-                <a
-                  href={`/command-center/${h.analysis_id}`}
-                  className="glass flex items-center gap-4 px-4 py-2 text-sm hover:opacity-80"
-                >
-                  <span style={{ color: "var(--ink-3)" }}>{h.trade_date}</span>
-                  <Stars rating={h.decision?.rating} />
-                  <span className="ml-auto text-xs uppercase font-semibold" style={{ color: "var(--ink-2)" }}>
-                    {ACTION_LABEL[h.decision?.action ?? ""] ?? h.decision?.action ?? ""}
-                  </span>
-                </a>
-              </li>
-            ))}
-          </ul>
         </section>
-      )}
+      ) : null}
 
-      <Disclaimer leverage={hasPips(latest?.asset_class)} />
-    </div>
+      {/* ---------- The debate ---------- */}
+      {Array.isArray(s.debate) && s.debate.length ? (
+        <section className="card" aria-labelledby="debate-h">
+          <div className="card__head">
+            <h2 className="card__title" id="debate-h">The debate</h2>
+            <span className="t-2xs dim">{s.debate.length} rounds</span>
+          </div>
+          <div className="col gap-3">
+            {(s.debate as Record<string, unknown>[]).map((r, i) => (
+              <div className="card card--inset" key={i} style={{ padding: "var(--sp-3)" }}>
+                <p className="label">Round {String(r.round ?? i + 1)}</p>
+                <p className="t-sm mt-2">
+                  <span className="pill pill--gain">Bull</span>{" "}
+                  <span className="muted">{String(r.bull_summary ?? r.bull ?? "—")}</span>
+                </p>
+                <p className="t-sm mt-2">
+                  <span className="pill pill--loss">Bear</span>{" "}
+                  <span className="muted">{String(r.bear_summary ?? r.bear ?? "—")}</span>
+                </p>
+              </div>
+            ))}
+          </div>
+          {s.debate_verdict ? (
+            <>
+              <div className="card__divider" />
+              <p className="label label--accent">Research manager’s ruling</p>
+              <p className="t-md muted mt-2">
+                {String(
+                  (s.debate_verdict as Record<string, unknown>).research_manager ?? "—",
+                )}
+              </p>
+            </>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* ---------- The cadence ---------- */}
+      {history.length > 1 ? (
+        <section className="card card--flush" aria-labelledby="cadence-h">
+          <div className="card__head">
+            <h2 className="card__title" id="cadence-h">The cadence</h2>
+            <span className="t-2xs dim">{history.length} runs</span>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th scope="col">Run</th>
+                  <th scope="col">Verdict</th>
+                  <th scope="col" className="tr">Rating</th>
+                  <th scope="col" className="tr">When</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map((h) => (
+                  <tr key={h.id}>
+                    <td>
+                      <a href={`/command-center/${h.analysis_id}`} className="table__sym">
+                        {shortDate(h.trade_date)}
+                      </a>
+                    </td>
+                    <td>
+                      <span className={`pill pill--${actionTone(h.decision?.action)}`}>
+                        {ACTION_LABEL[String(h.decision?.action)] ?? "—"}
+                      </span>
+                    </td>
+                    <td className="num tr">{h.decision?.rating ?? "—"}</td>
+                    <td className="num tr">{relTime(h.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+    </>
   );
 }
