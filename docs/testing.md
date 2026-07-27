@@ -125,3 +125,15 @@ docker compose exec -T postgres psql -U harmony -d harmony -c "SELECT slug, crea
 
 Slugs carry the suite prefix (`fuzz-`, `exec-`, `shadow-`…), so a stray row is
 always traceable to the suite that made it.
+
+To put a dev stack back to demo state after a suite run — one tenant, one
+ticker, one user:
+
+```bash
+docker compose exec -T postgres psql -U harmony -d harmony -c "BEGIN; DELETE FROM tenants WHERE id <> '00000000-0000-0000-0000-000000000001'; DELETE FROM users u WHERE NOT EXISTS (SELECT 1 FROM memberships m WHERE m.user_id = u.id); DELETE FROM analyses WHERE ticker <> 'XAUUSD'; COMMIT;"
+```
+
+That clears every provisioned tenant and its users by cascade. The four suites
+that legitimately use the default tenant also leave users behind there
+(`adm-m-`, `tmpl-`, `skel-`, `iso-a-`, `bf-`, `claim-` prefixes); delete those
+by prefix if a clean user list matters for a demo.
