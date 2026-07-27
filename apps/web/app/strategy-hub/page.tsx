@@ -557,7 +557,7 @@ export default function StrategyStudio() {
                   <h2 className="card__title">Recently built</h2>
                   <span className="t-2xs dim">{bts.length}</span>
                 </div>
-                <div className="table-wrap">
+                <div className="table-wrap table-wrap--scroll">
                   <table className="table">
                     <thead>
                       <tr>
@@ -603,7 +603,7 @@ export default function StrategyStudio() {
               <div className="card__head">
                 <h2 className="card__title" id="prev-h">Earlier conversations</h2>
               </div>
-              <div className="table-wrap">
+              <div className="table-wrap table-wrap--scroll">
                 <table className="table">
                   <thead>
                     <tr>
@@ -644,7 +644,7 @@ export default function StrategyStudio() {
             <span className="t-2xs dim">the scanner runs these</span>
           </div>
           {specs?.length ? (
-            <div className="table-wrap">
+            <div className="table-wrap table-wrap--scroll">
               <table className="table">
                 <thead>
                   <tr>

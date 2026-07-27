@@ -496,7 +496,7 @@ function Users() {
         <h3 className="card__title">Members</h3>
         <span className="t-2xs dim">{users.length}</span>
       </div>
-      <div className="table-wrap">
+      <div className="table-wrap table-wrap--scroll">
         <table className="table">
           <thead>
             <tr>
@@ -713,7 +713,7 @@ function Audit() {
         <span className="t-2xs dim">insert-only</span>
       </div>
       {items.length ? (
-        <div className="table-wrap">
+        <div className="table-wrap table-wrap--scroll">
           <table className="table">
             <thead>
               <tr>

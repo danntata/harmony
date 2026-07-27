@@ -229,7 +229,7 @@ export default function Dashboard() {
             <span className="t-2xs dim">{positions.length} open</span>
           </div>
           {positions.length ? (
-            <div className="table-wrap">
+            <div className="table-wrap table-wrap--scroll">
               <table className="table">
                 <thead>
                   <tr>
@@ -319,7 +319,7 @@ export default function Dashboard() {
             <a className="btn btn--ghost btn--sm" href="/journey">Signals</a>
           </div>
           {watch?.length ? (
-            <div className="table-wrap">
+            <div className="table-wrap table-wrap--scroll">
               <table className="table">
                 <thead>
                   <tr>

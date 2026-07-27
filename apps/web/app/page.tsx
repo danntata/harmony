@@ -306,7 +306,7 @@ export default function Today() {
           </div>
 
           {catalysts.length ? (
-            <ul className="col">
+            <ul className="col list-scroll">
               {catalysts.map((c) => (
                 <li
                   key={`${c.ticker}-${c.report_date}`}
@@ -341,7 +341,7 @@ export default function Today() {
           </div>
 
           {data?.active_analyses.length ? (
-            <ul className="col">
+            <ul className="col list-scroll">
               {data.active_analyses.map((a) => (
                 <li
                   key={a.id}
@@ -357,7 +357,7 @@ export default function Today() {
               ))}
             </ul>
           ) : (data?.ai_conviction ?? []).length ? (
-            <ul className="col">
+            <ul className="col list-scroll">
               {data!.ai_conviction.slice(0, 6).map((c) => (
                 <li
                   key={c.ticker}

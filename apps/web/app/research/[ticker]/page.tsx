@@ -493,7 +493,7 @@ export default function ResearchPage() {
             <h2 className="card__title" id="cadence-h">The cadence</h2>
             <span className="t-2xs dim">{history.length} runs</span>
           </div>
-          <div className="table-wrap">
+          <div className="table-wrap table-wrap--scroll">
             <table className="table">
               <thead>
                 <tr>

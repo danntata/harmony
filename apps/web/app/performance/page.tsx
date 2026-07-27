@@ -193,7 +193,7 @@ export default function PerformancePage() {
                   <h2 className="card__title">By month</h2>
                 </div>
                 {perf.monthly_win_rate?.length ? (
-                  <div className="table-wrap">
+                  <div className="table-wrap table-wrap--scroll">
                     <table className="table">
                       <thead>
                         <tr>
@@ -239,7 +239,7 @@ export default function PerformancePage() {
             <span className="t-2xs dim">your broker’s book, graded the same way</span>
           </div>
           {journals?.length ? (
-            <div className="table-wrap">
+            <div className="table-wrap table-wrap--scroll">
               <table className="table">
                 <thead>
                   <tr>

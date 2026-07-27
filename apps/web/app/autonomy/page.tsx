@@ -185,7 +185,7 @@ export default function AutonomyPage() {
         </div>
 
         {cohorts?.length ? (
-          <div className="table-wrap">
+          <div className="table-wrap table-wrap--scroll">
             <table className="table">
               <thead>
                 <tr>

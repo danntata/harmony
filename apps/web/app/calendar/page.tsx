@@ -218,7 +218,7 @@ export default function CalendarPage() {
               <span className="t-2xs dim">{upcoming.length}</span>
             </div>
             {upcoming.length ? (
-              <ul className="col">
+              <ul className="col list-scroll">
                 {upcoming.map((e, i) => (
                   <li
                     key={`${e.date}-${e.label}-${i}`}

@@ -27,6 +27,11 @@ const csp = [
 ].join("; ");
 
 const nextConfig: NextConfig = {
+  // The floating "N" badge Next.js paints bottom-left in development sits
+  // directly over the rail's user footer. It is a dev-only overlay and never
+  // ships, but it obscures a real control while working, so it is off.
+  devIndicators: false,
+
   async headers() {
     return [
       {

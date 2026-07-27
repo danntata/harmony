@@ -112,7 +112,7 @@ export default function ResearchIndex() {
             <a className="btn btn--ghost btn--sm" href="/dashboard">Manage</a>
           </div>
           {watch?.length ? (
-            <div className="table-wrap">
+            <div className="table-wrap table-wrap--scroll">
               <table className="table">
                 <thead>
                   <tr>
@@ -155,7 +155,7 @@ export default function ResearchIndex() {
             <span className="t-2xs dim">{covered.length}</span>
           </div>
           {covered.length ? (
-            <div className="row row--wrap gap-2">
+            <div className="row row--wrap gap-2 list-scroll">
               {covered.map((c) => (
                 <a
                   key={c.ticker}

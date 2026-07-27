@@ -215,7 +215,7 @@ export default function JourneyBoard() {
                 <span className="label" id={`col-${col.key}`}>{col.label}</span>
                 <span className="t-2xs dim">{byStage[col.key]?.length ?? 0}</span>
               </div>
-              <div className="col gap-2">
+              <div className="col gap-2 list-scroll--tall list-scroll">
                 {(byStage[col.key] ?? []).map((it) => (
                   <Card key={it.signal.id} it={it} onOpen={openDrill} />
                 ))}
@@ -225,7 +225,7 @@ export default function JourneyBoard() {
         </div>
       ) : (
         <section className="card card--flush">
-          <div className="table-wrap">
+          <div className="table-wrap table-wrap--scroll">
             <table className="table">
               <thead>
                 <tr>
