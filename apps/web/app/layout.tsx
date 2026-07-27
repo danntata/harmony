@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { Inter, Cormorant_Garamond, JetBrains_Mono } from "next/font/google";
 import AppShell from "../components/harmony/AppShell";
+import { brandCss } from "../lib/brand";
 
 // Load order matters: design system → material treatment → app bridge.
 import "./harmony.css";
@@ -77,10 +78,10 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const theme = await fetchTheme();
-  const cssVars = Object.entries(theme.theme_tokens)
-    .filter(([k]) => k.startsWith("--"))
-    .map(([k, v]) => `${k}:${v}`)
-    .join(";");
+  // Legacy token names are remapped and non-brandable ones dropped — see
+  // lib/brand.ts for why a tenant may set the accent and P&L colours and
+  // nothing else.
+  const cssVars = brandCss(theme.theme_tokens);
 
   const fontVars = `${inter.variable} ${cormorant.variable} ${jetbrains.variable}`;
 

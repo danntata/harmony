@@ -1,4 +1,5 @@
 import os
+import re
 import uuid
 from datetime import date, timedelta
 
@@ -49,6 +50,20 @@ async def _audit(session, auth, action: str, target: dict) -> None:
 
 # ── branding ────────────────────────────────────────────────────────────
 
+# A theme token value is a COLOUR, nothing else. The shell renders these into
+# a <style> block, so anything that is not a colour is CSS injection: this
+# endpoint used to accept `red;}body{display:none` (22 chars, starts after a
+# `--` key) and the shell wrote it through verbatim. Admin-only, so not a
+# privilege boundary — but an admin could hide the legal disclaimer or overlay
+# the page, and neither should be reachable through a branding field.
+# The web shell applies the same rule again in lib/brand.ts.
+_COLOR = re.compile(
+    r"#[0-9a-fA-F]{3,8}"
+    r"|rgba?\([\d\s.,%/]+\)"
+    r"|hsla?\([\d\s.,%/]+\)"
+    r"|[a-zA-Z]{3,20}"  # named colours
+)
+
 
 class BrandingIn(BaseModel):
     brand_name: str = Field(min_length=1, max_length=120)
@@ -75,8 +90,8 @@ async def get_branding(auth: Auth, session: TenantSession):
 @router.put("/branding")
 async def put_branding(body: BrandingIn, auth: Auth, session: TenantSession):
     tokens = {
-        k: v for k, v in body.theme_tokens.items()
-        if k.startswith("--") and len(v) < 60
+        k: v.strip() for k, v in body.theme_tokens.items()
+        if k.startswith("--") and len(v) < 60 and _COLOR.fullmatch(v.strip())
     }
     settings = await session.get(TenantSettings, auth.tenant_id)
     if settings is None:

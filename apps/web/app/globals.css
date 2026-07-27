@@ -42,9 +42,14 @@
 }
 
 /* ---- White-label bridge --------------------------------------------------
-   TODO (shell rebuild): tenant branding currently injects legacy token names
-   (--ground, --ink, --steel, --gold) from tenant_settings.theme_tokens. Those
-   names no longer exist. The injection in layout.tsx must be remapped onto
-   Harmony's semantic tokens (--bg, --text, --accent …) so stored tenant
-   palettes keep working without a data migration. Tracked, not yet done —
-   until then a tenant's custom palette is inert rather than wrong.        */
+   Done, and it lives in lib/brand.ts rather than here — the mapping needs
+   logic (one brand colour derives six accent tokens through color-mix, so a
+   rebranded control does not keep a gold hover state).
+
+   Stored palettes use the pre-Harmony names: --gold becomes --accent and
+   --steel becomes --info. --ground and --ink stay inert on purpose; the app
+   is dark-only and every contrast ratio in the system is computed against
+   --bg, so honouring a stored light ground would produce unreadable pages.
+
+   A tenant may set the accent and the two P&L colours. Nothing else: branding
+   is a palette, not a licence to move --rail-w or --font-sans.            */

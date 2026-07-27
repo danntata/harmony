@@ -82,6 +82,40 @@ def test_branding_roundtrip_reflects_in_public_theme(admin_token):
     _req("PUT", "/v1/admin/branding", admin_token, original)
 
 
+def test_branding_rejects_non_colour_token_values(admin_token):
+    """Theme tokens are rendered into a <style> block by the shell, so a value
+    that is not a colour is CSS injection. This endpoint used to accept
+    `red;}body{display:none` — under 60 characters, key starts with `--` — and
+    the shell wrote it through verbatim.
+
+    Admin-only, so not a privilege boundary. But an admin should not be able to
+    hide the legal disclaimer or overlay the page through a branding field, and
+    the value should never reach the database in the first place.
+    """
+    status, original = _req("GET", "/v1/admin/branding", admin_token)
+    assert status == 200
+    try:
+        status, _ = _req("PUT", "/v1/admin/branding", admin_token, {
+            "brand_name": original.get("brand_name") or "Harmony Capital",
+            "theme_tokens": {
+                "--gold": "#b08a3e",                     # a real colour, kept
+                "--accent": "red;}body{display:none",    # injection, dropped
+                "--x": "url(https://evil.example/x)",    # exfil, dropped
+                "--y": "expression(alert(1))",           # legacy IE, dropped
+            },
+        })
+        assert status == 200
+        _, stored = _req("GET", "/v1/admin/branding", admin_token)
+        assert stored["theme_tokens"] == {"--gold": "#b08a3e"}, stored["theme_tokens"]
+        # and nothing hostile reaches the public surface either
+        _, theme = _req("GET", "/v1/public/theme")
+        for value in theme["theme_tokens"].values():
+            assert "}" not in value and "url(" not in value and "(" not in value.replace(
+                "rgb(", "").replace("rgba(", "").replace("hsl(", "").replace("hsla(", "")
+    finally:
+        _req("PUT", "/v1/admin/branding", admin_token, original)
+
+
 def test_role_change_and_self_demotion_guard(admin_token, member):
     email, member_token = member
     _, users = _req("GET", "/v1/admin/users", admin_token)
