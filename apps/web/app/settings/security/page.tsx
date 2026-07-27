@@ -4,8 +4,10 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authFetch, clearToken, getToken } from "../../../lib/auth";
 
-const inputCls = "glass px-3 py-1.5 text-sm outline-none";
-const btnStyle = { background: "var(--steel)", color: "var(--ground)" } as const;
+/* Security & data. Three things live here and they are not peers: a control you
+   should turn on, a right you can exercise at any time, and an action that
+   cannot be undone. The last one is set apart rather than dressed in red — the
+   confirmation step is the guard, colour is only the signal. */
 
 export default function SecurityPage() {
   const router = useRouter();
@@ -19,13 +21,17 @@ export default function SecurityPage() {
 
   useEffect(() => {
     if (!getToken()) { router.push("/login"); return; }
-    authFetch("/v1/auth/me").then((r) => r.json()).then((me) => setMfaEnabled(me.mfa_enabled));
+    authFetch("/v1/auth/me")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((me) => { if (me) setMfaEnabled(me.mfa_enabled); })
+      .catch(() => {});
   }, [router]);
 
   async function startSetup() {
     setError(null);
     const res = await authFetch("/v1/auth/mfa/setup", { method: "POST" });
     if (res.ok) setSetup(await res.json());
+    else setError("Could not start setup. Try again.");
   }
 
   async function enable(e: React.FormEvent) {
@@ -38,10 +44,10 @@ export default function SecurityPage() {
     });
     if (res.ok) {
       setMfaEnabled(true); setSetup(null); setCode("");
-      setMsg("MFA enabled — you'll need your authenticator at every sign-in.");
+      setMsg("Two-factor is on. Your authenticator is needed at every sign-in.");
     } else {
       const body = await res.json().catch(() => ({}));
-      setError(typeof body.detail === "string" ? body.detail : "invalid code");
+      setError(typeof body.detail === "string" ? body.detail : "That code wasn't accepted.");
     }
   }
 
@@ -53,8 +59,8 @@ export default function SecurityPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ code }),
     });
-    if (res.ok) { setMfaEnabled(false); setCode(""); setMsg("MFA disabled."); }
-    else setError("invalid code");
+    if (res.ok) { setMfaEnabled(false); setCode(""); setMsg("Two-factor is off."); }
+    else setError("That code wasn't accepted.");
   }
 
   async function exportData() {
@@ -82,101 +88,150 @@ export default function SecurityPage() {
       window.location.href = "/login";
     } else {
       const body = await res.json().catch(() => ({}));
-      setError(typeof body.detail === "string" ? body.detail : "deletion failed");
+      setError(typeof body.detail === "string" ? body.detail : "Deletion failed.");
     }
   }
 
   return (
-    <div className="mx-auto flex max-w-xl flex-col gap-5">
-      <div className="glass px-5 py-3">
-        <h1 className="font-display text-2xl">Security & data</h1>
-        {msg && <p className="text-xs" style={{ color: "var(--gain)" }}>{msg}</p>}
-        {error && <p className="text-xs" style={{ color: "var(--loss)" }}>{error}</p>}
+    <>
+      <div className="page-head">
+        <div>
+          <p className="label">Settings</p>
+          <h1 className="page-head__title mt-1">Security &amp; data</h1>
+          <p className="page-head__sub">
+            Who can reach this account, what you can take with you, and how to
+            leave.
+          </p>
+        </div>
+        <div className="page-head__actions">
+          {mfaEnabled === null ? null : (
+            <span className={`pill pill--${mfaEnabled ? "gain" : "warn"}`}>
+              {mfaEnabled ? "2FA on" : "2FA off"}
+            </span>
+          )}
+        </div>
       </div>
 
-      <section className="glass p-5">
-        <h2 className="mb-1 font-display text-lg font-semibold">
-          Two-factor authentication
-        </h2>
-        {mfaEnabled === null ? null : mfaEnabled ? (
-          <form onSubmit={disable} className="flex flex-wrap items-center gap-2">
-            <span className="text-sm" style={{ color: "var(--gain)" }}>
-              ✓ Enabled
-            </span>
-            <input value={code} onChange={(e) => setCode(e.target.value)}
-              placeholder="Code to disable" className={`${inputCls} w-44 font-mono`}
-              aria-label="MFA code" />
-            <button type="submit" className="rounded-xl px-4 py-1.5 text-sm font-semibold" style={btnStyle}>
-              Disable
-            </button>
-          </form>
-        ) : setup ? (
-          <div className="flex flex-col gap-2 text-sm">
-            <p style={{ color: "var(--ink-2)" }}>
-              Add this secret to your authenticator app (or open the link on a
-              device with one installed), then confirm with a code:
-            </p>
-            <code className="glass px-3 py-2 font-mono text-xs break-all">{setup.secret}</code>
-            <a href={setup.otpauth_uri} className="text-xs underline" style={{ color: "var(--steel)" }}>
-              Open in authenticator
-            </a>
-            <form onSubmit={enable} className="flex gap-2">
-              <input value={code} onChange={(e) => setCode(e.target.value)}
-                placeholder="6-digit code" className={`${inputCls} w-40 font-mono`}
-                aria-label="Confirmation code" />
-              <button type="submit" className="rounded-xl px-4 py-1.5 text-sm font-semibold" style={btnStyle}>
-                Confirm & enable
-              </button>
-            </form>
+      {msg ? <p className="t-sm mt-1"><span className="pill pill--gain">Done</span> <span className="muted">{msg}</span></p> : null}
+      {error ? <p className="t-sm mt-1"><span className="pill pill--loss">Failed</span> <span className="muted">{error}</span></p> : null}
+
+      <section className="grid g-12 gap-4 mt-4">
+        <div className="col-7 card">
+          <div className="card__head">
+            <h2 className="card__title">Two-factor authentication</h2>
+            <span className="t-2xs dim">time-based code · TOTP</span>
           </div>
-        ) : (
-          <button type="button" onClick={startSetup}
-            className="rounded-xl px-4 py-1.5 text-sm font-semibold" style={btnStyle}>
-            Set up authenticator
-          </button>
-        )}
-      </section>
 
-      <section className="glass p-5">
-        <h2 className="mb-1 font-display text-lg font-semibold">Export your data</h2>
-        <p className="mb-3 text-sm" style={{ color: "var(--ink-2)" }}>
-          One JSON bundle with everything linked to your account.
-        </p>
-        <button type="button" onClick={exportData}
-          className="rounded-xl px-4 py-1.5 text-sm font-semibold" style={btnStyle}>
-          Download export
-        </button>
-      </section>
+          {mfaEnabled === null ? (
+            <p className="dim">Loading…</p>
+          ) : mfaEnabled ? (
+            <>
+              <p className="t-sm muted">
+                A password alone no longer opens this account. To turn it off,
+                confirm with a current code from your authenticator.
+              </p>
+              <form onSubmit={disable} className="row gap-2 row--wrap mt-3">
+                <div className="field" style={{ width: "11rem" }}>
+                  <input
+                    className="field__input mono" value={code} inputMode="numeric"
+                    autoComplete="one-time-code" placeholder="000000"
+                    onChange={(ev) => setCode(ev.target.value)} aria-label="Authenticator code"
+                  />
+                </div>
+                <button type="submit" className="btn btn--ghost">Turn off</button>
+              </form>
+            </>
+          ) : setup ? (
+            <>
+              <p className="t-sm muted">
+                Add this secret to your authenticator app — or open the link on a
+                device that has one — then confirm with the code it shows.
+              </p>
+              <p className="mono t-xs card--inset card mt-3" style={{ wordBreak: "break-all" }}>
+                {setup.secret}
+              </p>
+              <p className="mt-2">
+                <a className="t-xs" href={setup.otpauth_uri} style={{ color: "var(--accent)" }}>
+                  Open in authenticator →
+                </a>
+              </p>
+              <form onSubmit={enable} className="row gap-2 row--wrap mt-3">
+                <div className="field" style={{ width: "11rem" }}>
+                  <input
+                    className="field__input mono" value={code} inputMode="numeric"
+                    autoComplete="one-time-code" placeholder="6-digit code"
+                    onChange={(ev) => setCode(ev.target.value)} aria-label="Confirmation code"
+                  />
+                </div>
+                <button type="submit" className="btn btn--primary">Confirm &amp; enable</button>
+                <button type="button" className="btn btn--ghost" onClick={() => { setSetup(null); setCode(""); }}>
+                  Cancel
+                </button>
+              </form>
+            </>
+          ) : (
+            <>
+              <p className="t-sm muted">
+                This account holds trading research and broker credentials. A
+                second factor is the single largest improvement you can make to
+                its security.
+              </p>
+              <button type="button" onClick={startSetup} className="btn btn--primary mt-3">
+                Set up authenticator
+              </button>
+            </>
+          )}
+        </div>
 
-      <section className="glass border-l-4 p-5" style={{ borderLeftColor: "var(--loss)" }}>
-        <h2 className="mb-1 font-display text-lg font-semibold">Delete account</h2>
-        <p className="mb-3 text-sm" style={{ color: "var(--ink-2)" }}>
-          Permanent. Your personal data is removed; analyses you triggered stay
-          with the workspace, anonymized.
-        </p>
-        {!confirmDelete ? (
-          <button type="button" onClick={() => setConfirmDelete(true)}
-            className="rounded-xl px-4 py-1.5 text-sm font-semibold"
-            style={{ background: "var(--loss)", color: "var(--ground)" }}>
-            Delete my account…
-          </button>
-        ) : (
-          <form onSubmit={deleteAccount} className="flex flex-wrap items-center gap-2">
-            <input type="password" required value={deletePw}
-              onChange={(e) => setDeletePw(e.target.value)}
-              placeholder="Confirm password" className={`${inputCls} w-52`}
-              aria-label="Password confirmation" />
-            <button type="submit" className="rounded-xl px-4 py-1.5 text-sm font-semibold"
-              style={{ background: "var(--loss)", color: "var(--ground)" }}>
-              Permanently delete
+        <div className="col-5 col gap-4">
+          <div className="card">
+            <div className="card__head">
+              <h2 className="card__title">Export your data</h2>
+            </div>
+            <p className="t-sm muted">
+              One JSON bundle with everything linked to your account — analyses,
+              ideas, journals, preferences. Yours to keep, at any time, without
+              asking.
+            </p>
+            <button type="button" onClick={exportData} className="btn btn--secondary mt-3">
+              Download export
             </button>
-            <button type="button" onClick={() => setConfirmDelete(false)}
-              className="text-xs underline" style={{ color: "var(--ink-3)" }}>
-              cancel
-            </button>
-          </form>
-        )}
+          </div>
+
+          <div className="card card--accent">
+            <div className="card__head">
+              <h2 className="card__title">Delete this account</h2>
+            </div>
+            <p className="t-sm muted">
+              Permanent, and it takes effect immediately. Your personal data is
+              removed; analyses you triggered stay with the workspace,
+              anonymised, because other members&apos; work references them.
+            </p>
+            {!confirmDelete ? (
+              <button type="button" onClick={() => setConfirmDelete(true)} className="btn btn--ghost mt-3">
+                Delete my account…
+              </button>
+            ) : (
+              <form onSubmit={deleteAccount} className="col gap-2 mt-3">
+                <label className="label" htmlFor="delpw">Confirm with your password</label>
+                <div className="field">
+                  <input
+                    id="delpw" className="field__input" type="password" required
+                    value={deletePw} onChange={(ev) => setDeletePw(ev.target.value)}
+                    autoComplete="current-password"
+                  />
+                </div>
+                <div className="row gap-2 mt-1">
+                  <button type="submit" className="btn btn--danger">Permanently delete</button>
+                  <button type="button" className="btn btn--ghost" onClick={() => { setConfirmDelete(false); setDeletePw(""); }}>
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
       </section>
-    </div>
+    </>
   );
 }
