@@ -4,6 +4,7 @@ PII isolation (cross-user AND cross-tenant), GDPR delete."""
 import json
 import os
 import subprocess
+import time
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -92,9 +93,18 @@ def test_upload_produces_profile_with_all_four_diagnostics():
         assert "note" in d
     assert up["profile"]["win_rate"] == 0.5
     assert up["adherence"]["note"]
-    # completion notification landed in-app
-    code, notifs = _req("GET", "/v1/notifications", token)
-    assert any("Shadow Account" in n["title"] for n in notifs["items"])
+    # Completion notification landed in-app. The worker dispatches this
+    # asynchronously, so a single read races it — under a full-suite run the
+    # worker is saturated and the notification simply had not arrived yet.
+    # Poll instead of asserting once.
+    landed = False
+    for _ in range(20):
+        _, notifs = _req("GET", "/v1/notifications", token)
+        if any("Shadow Account" in n["title"] for n in notifs.get("items", [])):
+            landed = True
+            break
+        time.sleep(1)
+    assert landed, "the journal-complete notification never arrived"
     # tenant-branded PDF export works and is a real PDF
     req = urllib.request.Request(
         f"{API}/v1/shadow/journals/{up['id']}/report.pdf",

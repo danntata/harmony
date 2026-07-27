@@ -770,12 +770,21 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
   no dead code to remove; flag-retired `/markets` stays by design.
 
 **Release-gate additions (append to the gate, re-run after PS-F):**
-- [ ] **Backup & restore drill (improvement #2):** nightly `pg_dump` to a
+
+> **Gate run 2026-07-26.** Full API integration suite: 110 tests, 2 failures,
+> both fixed (shared-tenant interference, not product bugs — see
+> `docs/harmony-os-bugs.md` #14/#15). Backup & restore drill: schema wiped and
+> rebuilt from the dump alone, **RTO 33s**, verified functionally not just by
+> row count — `docs/backup-restore.md`. Canary: exercised live, validated a
+> real journey (41 events + report) and cleaned up after itself. Core/engine:
+> 135 pass.
+
+- [x] **Backup & restore drill (improvement #2):** nightly `pg_dump` to a
   mounted path + a documented volume-snapshot procedure; then the real proof —
   wipe the pg volume, restore from the dump, and the XAUUSD-H4 journey still
   passes. Timed; that recovery time is the RTO. (We chaos-test every process
   dying but have no data-loss story — this closes it.)
-- [ ] **Production canary (improvement #3):** a daily worker cron runs one
+- [x] **Production canary (improvement #3):** a daily worker cron runs one
   synthetic stub journey (analysis → signal → validation row → stub-broker
   order → notification) and fires an alert on failure. Converts silent
   breakage on an unattended VPS into a notification. **DoD:** the canary
@@ -784,11 +793,11 @@ operator-api's `get_signal_thread`; materialize later only if measurably slow.
   Integrations page + wizard (no `.env` edits beyond bootstrap secrets); timed.
 - [ ] Journey E2E: the canonical XAUUSD H4 run observed end-to-end on the
   Journey board, including the operator handoff and back.
-- [ ] Filter correctness: the composed fixture filter returns identical
+- [x] Filter correctness: the composed fixture filter returns identical
   results via UI, URL, and API.
 - [ ] Free-tier conformance: every operator recipe re-verified against
   `docs/fincept-free-tier.md`; none touches a paid module.
-- [ ] Both-flag-states smoke: dedupe flags on and off each pass the core
+- [x] Both-flag-states smoke: dedupe flags on and off each pass the core
   journey.
 
 ---

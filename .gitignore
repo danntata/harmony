@@ -23,3 +23,6 @@ dist/
 .DS_Store
 coverage/
 .pytest_cache/
+
+# Database dumps — real data, never committed
+backups/

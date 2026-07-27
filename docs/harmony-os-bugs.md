@@ -22,6 +22,10 @@ regression is visible if it ever returns.
 | 12 | `nav-config.tsx` | The rail regroup dropped `/markets` entirely, silently breaking PS-B's contract that flipping the runtime flag restores it without a deploy. Caught by the crawler test. | Re-added under Workspace, flag-gated. |
 | 13 | `test_nav_routes.py` | The markets assertion required `href` and `flag` on the **same line** — a formatting coincidence, not the contract. | Asserts against the surrounding entry block. |
 
+| 14 | `test_fuzz_flow.py` | The fuzz suite throws malformed bodies at **every** write route including `/v1/admin/branding`, and a malformed-but-valid body lands. That corrupted tenant-wide config and broke `test_branding_roundtrip` in a full-suite run — a failure I introduced. | Shared tenant settings are snapshotted before the fuzz and restored in a `finally`. |
+| 15 | `test_shadow_flow.py` | Asserted the journal-complete notification in a single read, but the worker dispatches it asynchronously. Under full-suite load the worker is saturated and it had not arrived — a latent race the heavier suite exposed. | Polls with a timeout instead of asserting once. |
+| 16 | `infra/scripts/backup.sh` | Verified the dump with `pg_restore --list /dev/stdin`. A custom-format archive **cannot be read from a pipe** — pg_restore must seek and fails with *"did not find magic string in file header"*. The check failed on every run, and the script's error path then **deleted the perfectly good backup and exited 1**. | Dumps and verifies inside the container against a real file, then streams the result out. Caught only by actually running the drill. |
+
 ## Open / deferred
 
 | # | Where | Issue | Note |

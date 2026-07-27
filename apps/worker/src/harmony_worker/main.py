@@ -997,12 +997,15 @@ async def run_scheduled_analyses(ctx) -> None:
                          item.ticker, item.timeframe, boundary.isoformat())
 
 
+from .canary import run_canary  # noqa: E402  (cycle: canary imports main)
+
+
 class WorkerSettings:
     functions = [
         run_analysis, evaluate_all_signals, send_daily_digest,
         backfill_alpha, run_backtest, reap_stuck_analyses, purge_retained_data,
         run_scheduled_analyses, evaluate_paper_trading, notify_execution,
-        maybe_auto_execute, compact_reasoning_events,
+        maybe_auto_execute, compact_reasoning_events, run_canary,
     ]
     cron_jobs = [
         # 21:10 UTC ≈ after US close; snapshot_portfolio upserts, so re-runs are safe
@@ -1017,6 +1020,8 @@ class WorkerSettings:
         cron(purge_retained_data, hour=3, minute=0, second=0),
         # nightly reasoning-delta compaction (global growth control, PS-F)
         cron(compact_reasoning_events, hour=3, minute=30, second=0),
+        # production canary: one synthetic journey a day, alerts on failure
+        cron(run_canary, hour=6, minute=15, second=0),
         # stuck-run reaper until checkpoint resume lands (Phase 1)
         cron(reap_stuck_analyses, minute={5, 35}, second=0),
         # candle-close scheduler: a minute past each quarter hour (FX-B)

@@ -87,11 +87,51 @@ def _concretize(path: str) -> str:
     return path
 
 
+def _get_json(path: str, token: str):
+    req = urllib.request.Request(
+        f"{API}{path}", headers={"Authorization": f"Bearer {token}"}, method="GET")
+    try:
+        with urllib.request.urlopen(req) as res:
+            return json.loads(res.read() or b"{}")
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _put_json(path: str, token: str, body) -> None:
+    req = urllib.request.Request(
+        f"{API}{path}", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
+        method="PUT")
+    try:
+        urllib.request.urlopen(req).read()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def test_no_write_endpoint_5xxes_on_malformed_input():
     token = _admin_token()
     fatal = []
     # skip endpoints whose side effects would derail the run or are auth-flows
     SKIP = {"/v1/auth/login", "/v1/auth/register", "/v1/me/delete"}
+
+    # Fuzzing writes to TENANT-WIDE config, and a malformed-but-valid body can
+    # land. That corrupted shared state for other suites (it broke
+    # test_branding_roundtrip under a full-suite run). Snapshot the shared
+    # settings and put them back afterwards so this test cannot leak.
+    SHARED = ("/v1/admin/branding", "/v1/admin/llm-config", "/v1/admin/execution-config")
+    snapshot = {p: _get_json(p, token) for p in SHARED}
+
+    try:
+        _fuzz(token, SKIP, fatal)
+    finally:
+        for path, body in snapshot.items():
+            if body is not None:
+                _put_json(path, token, body)
+
+    assert not fatal, f"write endpoints 5xx'd on malformed input: {fatal}"
+
+
+def _fuzz(token: str, SKIP: set, fatal: list) -> None:
     for method, path in _write_routes():
         if path in SKIP:
             continue
@@ -103,4 +143,3 @@ def test_no_write_endpoint_5xxes_on_malformed_input():
             if status >= 500:
                 fatal.append((method, path, status, body))
                 break
-    assert not fatal, f"write endpoints 5xx'd on malformed input: {fatal}"
