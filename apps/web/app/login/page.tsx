@@ -3,12 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { API, setToken } from "../../lib/auth";
+import { useBrandName } from "../../lib/brand-name";
 
 /* The first thing anyone sees. Renders outside the shell (it is in
    BARE_ROUTES) — navigation you cannot use yet is a dead end. */
 
 export default function AuthPage() {
   const router = useRouter();
+  const brandName = useBrandName();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -62,7 +64,7 @@ export default function AuthPage() {
             <path d="M12 3 18 12 12 21 6 12Z" />
           </svg>
         </span>
-        <span className="rail__name">Harmony Capital</span>
+        <span className="rail__name">{brandName}</span>
       </div>
 
       <section className="card card--raised">
@@ -146,7 +148,7 @@ export default function AuthPage() {
       </section>
 
       <p className="t-2xs dim mt-4" style={{ textAlign: "center" }}>
-        Harmony Capital produces research and analysis. It does not provide
+        {brandName} produces research and analysis. It does not provide
         investment advice. <a href="/legal">Legal &amp; disclosures</a>
       </p>
     </div>

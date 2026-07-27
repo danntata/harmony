@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { authFetch, getToken } from "../../lib/auth";
 import { useFlags } from "../../lib/flags";
+import { BrandNameProvider } from "../../lib/brand-name";
 import { BARE_ROUTES } from "./nav-config";
 import CommandPalette from "./CommandPalette";
 import Rail from "./Rail";
@@ -94,12 +95,12 @@ export default function AppShell({
   // and then tearing it down is worse than a beat of plain content.
   if (bare || signedIn === false) {
     return (
-      <>
+      <BrandNameProvider value={brandName}>
         <main id="main" className="page">
           {children}
         </main>
         <footer className="foot">{disclaimer}</footer>
-      </>
+      </BrandNameProvider>
     );
   }
 
@@ -112,7 +113,8 @@ export default function AppShell({
   }
 
   return (
-    <div className="app">
+    <BrandNameProvider value={brandName}>
+      <div className="app">
       <Rail
         pathname={pathname}
         isAdmin={isAdmin}
@@ -146,6 +148,7 @@ export default function AppShell({
         isAdmin={isAdmin}
         flags={flags}
       />
-    </div>
+      </div>
+    </BrandNameProvider>
   );
 }
