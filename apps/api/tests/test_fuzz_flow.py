@@ -14,6 +14,8 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — needs API", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 
 # Malformed bodies thrown at every write route. Each should yield a handled
@@ -57,17 +59,11 @@ def _req(method, path, token=None, body=None):
         return 0
 
 
-def _admin_token():
-    return _req_json("POST", "/v1/auth/login",
-                     {"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"})
-
-
-def _req_json(method, path, body):
-    req = urllib.request.Request(
-        f"{API}{path}", data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"}, method=method)
-    with urllib.request.urlopen(req) as res:
-        return json.loads(res.read())["access_token"]
+# Its own tenant. Fuzzing writes to tenant-wide config and a malformed-but-VALID
+# body can land — that is the point of the test, and it must not be observable
+# anywhere else. Previously this ran as the seeded admin of the shared default
+# tenant and corrupted branding for test_admin_flow.
+TENANT = provision_tenant("fuzz")
 
 
 def _write_routes():
@@ -87,47 +83,11 @@ def _concretize(path: str) -> str:
     return path
 
 
-def _get_json(path: str, token: str):
-    req = urllib.request.Request(
-        f"{API}{path}", headers={"Authorization": f"Bearer {token}"}, method="GET")
-    try:
-        with urllib.request.urlopen(req) as res:
-            return json.loads(res.read() or b"{}")
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _put_json(path: str, token: str, body) -> None:
-    req = urllib.request.Request(
-        f"{API}{path}", data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
-        method="PUT")
-    try:
-        urllib.request.urlopen(req).read()
-    except Exception:  # noqa: BLE001
-        pass
-
-
 def test_no_write_endpoint_5xxes_on_malformed_input():
-    token = _admin_token()
     fatal = []
     # skip endpoints whose side effects would derail the run or are auth-flows
     SKIP = {"/v1/auth/login", "/v1/auth/register", "/v1/me/delete"}
-
-    # Fuzzing writes to TENANT-WIDE config, and a malformed-but-valid body can
-    # land. That corrupted shared state for other suites (it broke
-    # test_branding_roundtrip under a full-suite run). Snapshot the shared
-    # settings and put them back afterwards so this test cannot leak.
-    SHARED = ("/v1/admin/branding", "/v1/admin/llm-config", "/v1/admin/execution-config")
-    snapshot = {p: _get_json(p, token) for p in SHARED}
-
-    try:
-        _fuzz(token, SKIP, fatal)
-    finally:
-        for path, body in snapshot.items():
-            if body is not None:
-                _put_json(path, token, body)
-
+    _fuzz(TENANT.admin_token, SKIP, fatal)
     assert not fatal, f"write endpoints 5xx'd on malformed input: {fatal}"
 
 

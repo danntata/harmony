@@ -8,13 +8,16 @@ import os
 import subprocess
 import time
 import urllib.request
-import uuid
 from datetime import datetime, timezone
 
 import pytest
 
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
+
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("tf")
 
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 
@@ -37,9 +40,7 @@ def _req(method, path, token=None, body=None):
 
 
 def _register():
-    email = f"tf-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, body = _req("POST", "/v1/auth/register", body={"email": email, "password": "pw123456"})
-    return body["access_token"]
+    return TENANT.token()
 
 
 def _wait_completed(token, analysis_id, timeout=90) -> dict:

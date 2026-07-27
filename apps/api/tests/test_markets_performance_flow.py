@@ -16,6 +16,10 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("mkt")
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 MAILHOG = os.environ.get("HARMONY_MAILHOG_URL", "http://localhost:8025")
 
@@ -38,15 +42,12 @@ def _req(method, path, token=None, body=None, base=API):
 
 
 def _register():
-    email = f"mkt-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, body = _req("POST", "/v1/auth/register", body={"email": email, "password": "pw123456"})
-    return email, body["access_token"]
+    m = TENANT.member()
+    return m.email, m.token
 
 
 def _admin():
-    _, body = _req("POST", "/v1/auth/login",
-                   body={"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"})
-    return body["access_token"]
+    return TENANT.admin_token
 
 
 def _sql(query: str) -> str:

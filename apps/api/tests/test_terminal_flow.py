@@ -7,15 +7,17 @@ import os
 import subprocess
 import urllib.error
 import urllib.request
-import uuid
 
 import pytest
 
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("term")
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
-ADMIN = {"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"}
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -44,16 +46,8 @@ def _req(method, path, token=None, body=None, cookie=None):
         return e.code, dict(e.headers), e.read()
 
 
-def _login(creds) -> str:
-    _, _, raw = _req("POST", "/v1/auth/login", body=creds)
-    return json.loads(raw)["access_token"]
-
-
 def _register() -> str:
-    email = f"term-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, _, raw = _req("POST", "/v1/auth/register",
-                     body={"email": email, "password": "pw123456"})
-    return json.loads(raw)["access_token"]
+    return TENANT.token()
 
 
 def test_fincept_publishes_no_ports():
@@ -79,7 +73,7 @@ def test_member_cannot_open_operator_session():
 
 
 def test_admin_session_reaches_the_stream():
-    admin = _login(ADMIN)
+    admin = TENANT.admin_token
     code, headers, _ = _req("GET", f"/v1/terminal/session?access_token={admin}")
     assert code == 302, "session exchange should redirect into the stream"
     # header names arrive lowercase from uvicorn — match case-insensitively

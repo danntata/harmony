@@ -1,6 +1,12 @@
 """Admin panel integration: RBAC, branding, roles, keys, templates, audit.
 
 Needs the live compose stack + seeded admin: HARMONY_INTEGRATION=1 pytest ...
+
+This is the one suite that deliberately runs against the **default** tenant.
+`GET /v1/public/theme` resolves `DEFAULT_TENANT_ID` until host-based tenant
+resolution lands, so the branding→public-theme roundtrip has to be exercised
+there. Every other suite now provisions its own tenant (`_tenants.py`), which
+is what makes running here safe: nothing else writes this tenant's config.
 """
 
 import json

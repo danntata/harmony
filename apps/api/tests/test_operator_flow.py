@@ -18,8 +18,9 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
-API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 ADMIN = {"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"}
+
+API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 
 # execution-shaped names that must NEVER appear on the tool surface
 BANNED_TOOL_TERMS = ("order", "execute", "trade", "buy", "sell", "position_open",
@@ -68,6 +69,14 @@ def _req(method, path, token=None, body=None):
 
 
 def _admin():
+    """The seeded admin of the DEFAULT tenant, deliberately.
+
+    The operator deck is pinned to `OPERATOR_TENANT_ID` at container start
+    (`harmony_operator.domain`), which defaults to the default tenant. Every
+    signal `trigger_analysis` writes lands there, so reading them back through
+    the web API requires a token for that same tenant. This is a deployment
+    binding, not a test choice.
+    """
     code, body = _req("POST", "/v1/auth/login", body=ADMIN)
     assert code == 200
     return body["access_token"]

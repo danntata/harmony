@@ -29,8 +29,11 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("gate")
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
-ADMIN = {"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"}
 
 MATRIX = [
     ("XAUUSD", "4h", "metal"),
@@ -61,16 +64,11 @@ def _req(method, path, token=None, body=None, headers=None):
 
 
 def _admin():
-    code, body = _req("POST", "/v1/auth/login", body=ADMIN)
-    assert code == 200
-    return body["access_token"]
+    return TENANT.admin_token
 
 
 def _register():
-    email = f"gate-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, body = _req("POST", "/v1/auth/register",
-                   body={"email": email, "password": "pw123456"})
-    return body["access_token"]
+    return TENANT.token()
 
 
 def _sql(query: str) -> str:
@@ -272,9 +270,14 @@ def test_security_broker_credentials_encrypted_at_rest():
         "api_token": sentinel, "enabled": False, "mandate": {},
     })
     assert code == 200
-    raw = _sql("SELECT encode(encrypted_token, 'escape') FROM execution_configs LIMIT 1")
+    # Scope to THIS tenant's row. `LIMIT 1` was only ever correct because one
+    # tenant meant one row; with per-suite tenants it reads an arbitrary one.
+    where = f"WHERE tenant_id = '{TENANT.tenant_id}'"
+    raw = _sql(
+        f"SELECT encode(encrypted_token, 'escape') FROM execution_configs {where}"
+    )
     assert sentinel not in raw, "broker token stored in plaintext"
-    last4 = _sql("SELECT token_last4 FROM execution_configs LIMIT 1")
+    last4 = _sql(f"SELECT token_last4 FROM execution_configs {where}")
     assert last4 == sentinel[-4:]
     # restore the stub profile for other suites
     _req("PUT", "/v1/admin/execution-config", admin,

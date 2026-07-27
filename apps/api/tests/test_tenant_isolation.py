@@ -20,6 +20,8 @@ import asyncio
 import json
 import urllib.request
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 
 
@@ -62,36 +64,10 @@ def _register(email: str) -> str:
 
 
 def _make_second_tenant_token() -> str:
-    """Provision a user in a *different* tenant directly in the DB (no API
-    surface for tenant creation yet), then mint a token via the API secret."""
-    import subprocess
-
-    email = f"iso-b-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    script = f"""
-import asyncio, uuid
-from harmony_core.db import make_engine, make_session_factory
-from harmony_core.models import Membership, Tenant, User
-from harmony_api.auth import AuthContext, create_token, hash_password
-
-async def go():
-    engine = make_engine(); factory = make_session_factory(engine)
-    async with factory() as s:
-        async with s.begin():
-            t = Tenant(id=uuid.uuid4(), slug="iso-" + uuid.uuid4().hex[:8], name="Tenant B")
-            s.add(t); await s.flush()
-            u = User(email="{email}", password_hash=hash_password("pw123456"))
-            s.add(u); await s.flush()
-            s.add(Membership(tenant_id=t.id, user_id=u.id, role="member"))
-            print(create_token(AuthContext(user_id=u.id, tenant_id=t.id, role="member")))
-    await engine.dispose()
-
-asyncio.run(go())
-"""
-    out = subprocess.run(
-        ["docker", "compose", "exec", "-T", "api", "python", "-c", script],
-        capture_output=True, text=True, check=True,
-    )
-    return out.stdout.strip().splitlines()[-1]
+    """A user in a *different* tenant. There is no API for creating tenants —
+    they are provisioned by an operator — so this goes through the shared
+    helper that every suite now uses for its own tenant."""
+    return provision_tenant("iso-b").token()
 
 
 def test_unauthenticated_requests_rejected():

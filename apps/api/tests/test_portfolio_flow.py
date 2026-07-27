@@ -6,12 +6,15 @@ Needs the live compose stack: HARMONY_INTEGRATION=1 pytest ...
 import json
 import os
 import urllib.request
-import uuid
 
 import pytest
 
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
+
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("pf")
 
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 
@@ -35,10 +38,7 @@ def _req(method: str, path: str, token: str | None = None, body: dict | None = N
 
 @pytest.fixture(scope="module")
 def token() -> str:
-    email = f"pf-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    status, body = _req("POST", "/v1/auth/register", body={"email": email, "password": "pw123456"})
-    assert status == 201
-    return body["access_token"]
+    return TENANT.token()
 
 
 def test_holdings_crud_and_valuation(token):

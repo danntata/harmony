@@ -19,8 +19,11 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("exec")
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
-ADMIN = {"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"}
 
 
 def _req(method, path, token=None, body=None):
@@ -41,16 +44,13 @@ def _req(method, path, token=None, body=None):
 
 
 def _register() -> str:
-    email = f"ex-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, body = _req("POST", "/v1/auth/register",
-                   body={"email": email, "password": "pw123456"})
-    return body["access_token"]
+    return TENANT.token()
 
 
 def _admin_token() -> str:
-    code, body = _req("POST", "/v1/auth/login", body=ADMIN)
-    assert code == 200, f"seeded admin login failed: {body}"
-    return body["access_token"]
+    # This suite writes execution config and burns the per-day execution
+    # counter, both tenant-wide. It gets its own tenant.
+    return TENANT.admin_token
 
 
 def _sql(query: str) -> str:

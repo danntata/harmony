@@ -13,6 +13,10 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+from _tenants import PASSWORD, provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("hard")
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 WEB = os.environ.get("HARMONY_WEB_URL", "http://localhost:3000")
 
@@ -44,10 +48,11 @@ def _req(method, path, token=None, body=None, base=API, raw_token=None):
 
 
 def _register():
-    email = f"hard-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, raw, _ = _req("POST", "/v1/auth/register",
-                     body={"email": email, "password": "pw123456"})
-    return email, json.loads(raw)["access_token"]
+    # The MFA and GDPR tests log in with this address, so the email and the
+    # token have to belong to the same user — hence `member()` rather than two
+    # independent values. Provisioned users share `_tenants.PASSWORD`.
+    m = TENANT.member()
+    return m.email, m.token
 
 
 # ── authz fuzz: every non-public route must reject anonymous callers ────
@@ -174,14 +179,14 @@ def test_mfa_full_cycle():
 
     # password alone no longer suffices
     status, raw, _ = _req("POST", "/v1/auth/login",
-                          body={"email": email, "password": "pw123456"})
+                          body={"email": email, "password": PASSWORD})
     assert status == 401 and json.loads(raw)["detail"] == "mfa_required"
     status, _, _ = _req("POST", "/v1/auth/login",
-                        body={"email": email, "password": "pw123456",
+                        body={"email": email, "password": PASSWORD,
                               "mfa_code": "000000"})
     assert status == 401
     status, raw, _ = _req("POST", "/v1/auth/login",
-                          body={"email": email, "password": "pw123456",
+                          body={"email": email, "password": PASSWORD,
                                 "mfa_code": totp.now()})
     assert status == 200 and "access_token" in json.loads(raw)
 
@@ -209,7 +214,7 @@ def test_gdpr_export_delete_and_revocation():
     assert status == 403
 
     status, _, _ = _req("POST", "/v1/me/delete", token=token,
-                        body={"password": "pw123456"})
+                        body={"password": PASSWORD})
     assert status == 204
 
     # the still-unexpired JWT must be revoked
@@ -217,5 +222,5 @@ def test_gdpr_export_delete_and_revocation():
     assert status == 401
     # and the account is gone
     status, _, _ = _req("POST", "/v1/auth/login",
-                        body={"email": email, "password": "pw123456"})
+                        body={"email": email, "password": PASSWORD})
     assert status == 401

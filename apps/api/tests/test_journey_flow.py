@@ -11,6 +11,10 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — needs API + Postgres", allow_module_level=True)
 
+# No per-suite tenant: this suite only READS the journey board and asserts it
+# is non-empty, so it needs a tenant that already has signals — the seeded
+# default one. It writes no tenant-wide config.
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 ADMIN = {"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"}
 STAGES = ["generation", "validation", "gate", "operator", "execution", "outcome"]

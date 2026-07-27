@@ -19,6 +19,10 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — needs API + Postgres", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("preset")
+
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -48,8 +52,7 @@ def _req(method, path, token=None, body=None):
 
 
 def _fresh_user():
-    email = f"preset-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    return _req("POST", "/v1/auth/register", body={"email": email, "password": "pw123456"})[1]["access_token"]
+    return TENANT.token()
 
 
 def test_preset_crud_ownership_and_persistence():

@@ -11,7 +11,6 @@ import os
 import subprocess
 import time
 import urllib.request
-import uuid
 from datetime import datetime, timezone
 
 import pytest
@@ -19,9 +18,11 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+# No tenant of its own — it borrows test_execution_flow's, since it exercises
+# that suite's signal and execution config end to end.
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 MAILHOG = os.environ.get("MAILHOG_URL", "http://localhost:8025")
-ADMIN = {"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"}
 
 
 def _req(method, path, token=None, body=None, base=API):
@@ -49,14 +50,18 @@ def _sql(query: str) -> str:
 
 
 def test_execution_thread_ordered_deduped_and_quiet_hours_exempt():
-    from test_execution_flow import (  # reuse the proven fixtures
-        _admin_token, _configure, _make_signal,
+    # Reuse the execution suite's fixtures AND its tenant — the signal, the
+    # execution config and the notification settings all have to belong to one
+    # tenant for the thread to exist at all.
+    from test_execution_flow import (  # noqa: PLC0415
+        TENANT as EXEC_TENANT,
+        _admin_token,
+        _configure,
+        _make_signal,
     )
 
-    email = f"nt-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, reg = _req("POST", "/v1/auth/register",
-                  body={"email": email, "password": "pw123456"})
-    token = reg["access_token"]
+    member = EXEC_TENANT.member()
+    email, token = member.email, member.token  # the thread is read by address
 
     # quiet hours covering RIGHT NOW (UTC default tz) — execution must ignore them
     now_h = datetime.now(timezone.utc).hour

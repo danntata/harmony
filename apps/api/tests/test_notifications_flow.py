@@ -14,6 +14,10 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("notif")
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 MAILHOG = os.environ.get("HARMONY_MAILHOG_URL", "http://localhost:8025")
 
@@ -36,10 +40,12 @@ def _req(method: str, path: str, token: str | None = None, body: dict | None = N
         return e.code, e.read()
 
 
-def _register(email: str) -> str:
-    status, raw = _req("POST", "/v1/auth/register", body={"email": email, "password": "pw123456"})
-    assert status == 201
-    return json.loads(raw)["access_token"]
+def _member():
+    """A member of this suite's own tenant. The email matters here — the
+    assertions search MailHog by recipient — so both come from the same
+    provisioned user rather than being generated separately."""
+    m = TENANT.member()
+    return m.email, m.token
 
 
 def _run_analysis(token: str, ticker: str) -> None:
@@ -61,8 +67,7 @@ def _mailhog_messages_to(email: str) -> list:
 
 
 def test_analysis_complete_notifies_in_app_and_email():
-    email = f"notif-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    token = _register(email)
+    email, token = _member()
     _run_analysis(token, f"N{uuid.uuid4().hex[:4].upper()}")
 
     deadline = time.time() + 20
@@ -88,8 +93,7 @@ def test_analysis_complete_notifies_in_app_and_email():
 
 
 def test_email_preference_off_suppresses_email_but_not_feed():
-    email = f"notif-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    token = _register(email)
+    email, token = _member()
     status, _ = _req(
         "PUT", "/v1/notification-preferences", token,
         {"notif_type": "analysis_complete", "channel": "email", "enabled": False},
@@ -108,10 +112,8 @@ def test_email_preference_off_suppresses_email_but_not_feed():
 
 
 def test_watchlist_signal_notifies_watcher():
-    watcher_email = f"watch-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    runner_email = f"runner-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    watcher = _register(watcher_email)
-    runner = _register(runner_email)
+    _, watcher = _member()
+    _, runner = _member()
 
     # Find a ticker whose deterministic stub verdict is a conviction call (≠3)
     ticker = None

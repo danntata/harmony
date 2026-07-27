@@ -6,13 +6,16 @@ import os
 import subprocess
 import time
 import urllib.request
-import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
+
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("shadow")
 
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 
@@ -33,10 +36,7 @@ def _req(method, path, token=None, body=None):
 
 
 def _register() -> str:
-    email = f"sh-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, body = _req("POST", "/v1/auth/register",
-                   body={"email": email, "password": "pw123456"})
-    return body["access_token"]
+    return TENANT.token()
 
 
 def _sample_csv(n_pairs=8) -> str:
@@ -154,31 +154,5 @@ def _sql(query: str) -> str:
 
 
 def _second_tenant_token() -> str:
-    """Same mechanism as test_tenant_isolation: provision a user in another
-    tenant inside the api container and mint a token with the API's secret."""
-    email = f"iso-sh-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    script = f"""
-import asyncio, uuid
-from harmony_core.db import make_engine, make_session_factory
-from harmony_core.models import Membership, Tenant, User
-from harmony_api.auth import AuthContext, create_token, hash_password
-
-async def go():
-    engine = make_engine(); factory = make_session_factory(engine)
-    async with factory() as s:
-        async with s.begin():
-            t = Tenant(id=uuid.uuid4(), slug="iso-" + uuid.uuid4().hex[:8], name="Tenant B")
-            s.add(t); await s.flush()
-            u = User(email="{email}", password_hash=hash_password("pw123456"))
-            s.add(u); await s.flush()
-            s.add(Membership(tenant_id=t.id, user_id=u.id, role="member"))
-            print(create_token(AuthContext(user_id=u.id, tenant_id=t.id, role="member")))
-    await engine.dispose()
-
-asyncio.run(go())
-"""
-    out = subprocess.run(
-        ["docker", "compose", "exec", "-T", "api", "python", "-c", script],
-        capture_output=True, text=True, check=True,
-    )
-    return out.stdout.strip().splitlines()[-1]
+    """A user in a different tenant, for the RLS assertion above."""
+    return provision_tenant("shadow-b").token()

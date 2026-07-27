@@ -15,6 +15,10 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("shub")
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
 
 ICT_PINE = """//@version=5
@@ -43,10 +47,7 @@ def _req(method, path, token=None, body=None):
 
 
 def _register() -> str:
-    email = f"sh-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
-    _, body = _req("POST", "/v1/auth/register",
-                   body={"email": email, "password": "pw123456"})
-    return body["access_token"]
+    return TENANT.token()
 
 
 def test_preview_pine_extracts_draft_spec_without_persisting():

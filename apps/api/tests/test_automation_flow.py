@@ -18,8 +18,11 @@ import pytest
 if not os.environ.get("HARMONY_INTEGRATION"):
     pytest.skip("integration test — set HARMONY_INTEGRATION=1", allow_module_level=True)
 
+from _tenants import provision_tenant  # noqa: E402  (after the skip guard)
+
+TENANT = provision_tenant("auto")
+
 API = os.environ.get("HARMONY_API_URL", "http://localhost:8000")
-ADMIN = {"email": "admin@harmonycapital.dev", "password": "harmony-admin-1"}
 
 
 def _req(method, path, token=None, body=None):
@@ -49,18 +52,18 @@ def _sql(query: str) -> str:
 
 
 def _admin():
-    code, body = _req("POST", "/v1/auth/login", body=ADMIN)
-    assert code == 200
-    return body["access_token"]
+    return TENANT.admin_token
 
 
 def _seed_track_record(instrument: str, timeframe: str, n: int, pnl: float):
     """Synthesize n closed paper trades so the gate has history to read.
     (The gate consumes closed paper_positions; provenance is exercised by
     the execution-flow suite.)"""
-    admin_user = _sql("SELECT id FROM users WHERE email = 'admin@harmonycapital.dev'")
-    tenant = _sql("SELECT tenant_id FROM memberships WHERE user_id = "
-                  f"'{admin_user}' LIMIT 1")
+    # Seed into this suite's own tenant. These rows used to land in the shared
+    # default tenant, where they showed up on everyone else's journey board and
+    # dashboard and had to be purged by hand.
+    admin_user = TENANT.admin.user_id
+    tenant = TENANT.tenant_id
     # signals give the cohort its timeframe dimension
     aid = _sql(
         "INSERT INTO analyses (id, tenant_id, user_id, ticker, trade_date, status, timeframe) "
@@ -122,6 +125,12 @@ def _enqueue_auto(sid: str, tenant: str):
 
 def test_gate_blocks_thin_cohorts_server_side():
     token = _admin()
+    # Enabling a cohort requires demo execution to be on. This used to pass
+    # only because another suite had already enabled it in the shared tenant —
+    # the test was reading someone else's setup. Do it explicitly.
+    code, _ = _req("PUT", "/v1/admin/execution-config", token,
+                   {"broker": "stub", "enabled": True, "mandate": {}})
+    assert code == 200
     thin = f"GA{uuid.uuid4().hex[:4].upper()}"  # zero history
     code, body = _req("PUT", "/v1/automation/cohorts", token, {
         "instrument": thin, "timeframe": "1d", "enabled": True,
