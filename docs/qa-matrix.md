@@ -1,5 +1,19 @@
 # Interaction audit matrix (PS-F)
 
+> **Superseded, kept as the record of the PS-F walk.** This matrix describes
+> the retired PS-C navigation — a top nav with dropdown groups, and the
+> `/ideas`, `/portfolio` and `/markets` surfaces as separate pages. The Harmony
+> OS rebuild replaced all of that: navigation is a left rail defined in
+> `components/harmony/nav-config.tsx`, and those three surfaces were absorbed
+> (`/ideas`→`/journey`, `/portfolio`→`/dashboard`, `/markets` flag-gated off).
+> The route map in `docs/nav-route-map.md` is the current shape.
+>
+> What still holds: the *behaviours* asserted here — filter grammar, presets,
+> palette launch, journey stages, flag gating, admin RBAC — are unchanged and
+> still covered by the named test files. What does not hold is where each
+> control lives. A fresh element-by-element walk against the rail belongs with
+> the next release gate; the defects section below stays accurate.
+
 Every interactive element per surface, its expected behavior, and how it was
 verified. Verification legend:
 - **🖱 browser** — walked in-browser this session (click/type/observe)

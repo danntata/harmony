@@ -224,3 +224,34 @@ def test_gdpr_export_delete_and_revocation():
     status, _, _ = _req("POST", "/v1/auth/login",
                         body={"email": email, "password": PASSWORD})
     assert status == 401
+
+
+# ── first-run bootstrap: the window must close after one account ────────
+
+
+def test_registration_does_not_grant_admin_once_a_tenant_is_claimed():
+    """A fresh deployment has no tenant and no users, and used to answer 503
+    on register — the app served, and nobody could get in without shelling
+    into the container. `register` now creates the default tenant and makes
+    the FIRST account its admin, so a deployment is reachable from the
+    browser alone.
+
+    The risk that introduces is the one this asserts against: every later
+    signup must be an ordinary member, and must be refused by admin routes.
+    A regression here would hand the desk to anyone who registers.
+    """
+    email = f"claim-{uuid.uuid4().hex[:8]}@harmonycapital.dev"
+    status, raw, _ = _req("POST", "/v1/auth/register",
+                          body={"email": email, "password": PASSWORD})
+    assert status == 201
+    body = json.loads(raw)
+    assert body["role"] == "member", "a later signup was granted admin"
+
+    token = body["access_token"]
+    for method, path in (("GET", "/v1/admin/users"),
+                         ("PUT", "/v1/admin/branding"),
+                         ("PUT", "/v1/admin/flags"),
+                         ("GET", "/v1/admin/audit-log")):
+        status, _, _ = _req(method, path, token=token,
+                            body={} if method == "PUT" else None)
+        assert status == 403, f"{path} reachable by a plain member"

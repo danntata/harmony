@@ -52,6 +52,12 @@ revisions apply on top.
 | Date | Dump | Before | After | RTO | Result |
 |---|---|---|---|---|---|
 | 2026-07-26 | `harmony-20260726-223710.dump` (772K, 327 entries) | 82 analyses | 82 analyses | **33s** | ✅ pass |
+| 2026-07-27 | `harmony-20260727-103837.dump` (380K) | 142 analyses / 395 users / 138 tenants | identical | **27s** | ✅ pass |
+
+The second run was the tail of the fresh-deploy drill (`docs/fresh-deploy.md`):
+the volumes had been destroyed and the stack rebuilt from empty, so the restore
+put the working data back onto a database that had never held it. Row counts
+matched exactly across all four tables checked.
 
 The drill was not a dry run. `DROP SCHEMA public CASCADE` removed all 38
 tables — `analyses` genuinely returned *relation does not exist* — and the

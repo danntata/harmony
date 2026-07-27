@@ -26,3 +26,6 @@ coverage/
 
 # Database dumps — real data, never committed
 backups/
+
+# TypeScript incremental build cache — a build artefact, not source
+apps/web/tsconfig.tsbuildinfo

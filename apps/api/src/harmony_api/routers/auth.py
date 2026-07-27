@@ -2,7 +2,13 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 
-from harmony_core.models import DEFAULT_TENANT_ID, Membership, Tenant, User
+from harmony_core.models import (
+    DEFAULT_TENANT_ID,
+    Membership,
+    Tenant,
+    TenantSettings,
+    User,
+)
 
 from ..auth import AuthContext, create_token, hash_password, verify_password
 from ..deps import Auth
@@ -40,17 +46,43 @@ async def register(body: Credentials, request: Request):
                 raise HTTPException(409, "an account with this email already exists")
             # Scaffold: everyone joins the default tenant as a member. Host-based
             # tenant resolution arrives with custom domains (TASKS.md phase 2).
+            #
+            # First run: a freshly deployed stack has no tenant at all. It used
+            # to answer 503 here — the web app served, and nobody could get in
+            # until an operator shelled into the container and ran the seed
+            # script. Create the tenant instead, and make the first account an
+            # admin so the deployment is reachable from the browser alone.
+            #
+            # Deliberately NOT seeding an admin with a default password: a
+            # shipped credential is a worse exposure than a first-run window,
+            # and this way the founder's own password is the only one that ever
+            # exists. Register immediately after deploying.
             tenant = await session.get(Tenant, DEFAULT_TENANT_ID)
             if tenant is None:
-                raise HTTPException(503, "default tenant missing — run the seed script")
+                tenant = Tenant(
+                    id=DEFAULT_TENANT_ID, slug="harmony", name="Harmony Capital"
+                )
+                session.add(tenant)
+                session.add(
+                    TenantSettings(
+                        tenant_id=DEFAULT_TENANT_ID, brand_name="Harmony Capital"
+                    )
+                )
+                await session.flush()
+            claimed = (
+                await session.execute(
+                    select(Membership.user_id)
+                    .where(Membership.tenant_id == tenant.id)
+                    .limit(1)
+                )
+            ).first()
+            role = "member" if claimed else "admin"
             user = User(email=body.email, password_hash=hash_password(body.password))
             session.add(user)
             await session.flush()
-            session.add(
-                Membership(tenant_id=tenant.id, user_id=user.id, role="member")
-            )
-            ctx = AuthContext(user_id=user.id, tenant_id=tenant.id, role="member")
-    return TokenResponse(access_token=create_token(ctx), email=body.email, role="member")
+            session.add(Membership(tenant_id=tenant.id, user_id=user.id, role=role))
+            ctx = AuthContext(user_id=user.id, tenant_id=tenant.id, role=role)
+    return TokenResponse(access_token=create_token(ctx), email=body.email, role=role)
 
 
 @router.post("/login", response_model=TokenResponse)
