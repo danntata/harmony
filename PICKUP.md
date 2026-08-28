@@ -35,6 +35,18 @@ cp .env.example .env                          # set the two secrets below
 docker compose up --build -d
 ```
 
+**`main` is stale.** Everything since the walking skeleton lives on
+`feat/harmony-os-frontend` (38 commits ahead). Open a PR when you are ready
+to merge; nothing depends on merging first.
+
+> **Never commit a database dump.** `backups/` is gitignored, but a dump was
+> committed in `6df4105` *before* that rule existed, and it rode along in the
+> branch — a full 1.8MB archive including the `users` table with argon2
+> hashes. It was caught on the first push attempt and stripped from history
+> (2026-08-28) before anything reached GitHub. A `.gitignore` rule does not
+> retroactively untrack a file: check `git ls-files backups/` if you ever add
+> one back.
+
 **Use `--build`.** `docker compose up -d` silently reuses stale images; that
 cost an hour once when five web routes 404'd against an image built before
 those pages existed, which looks exactly like missing routes. `make up`
