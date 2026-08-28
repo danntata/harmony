@@ -79,9 +79,20 @@ _REASONING = {
         "Price is holding above the 20-day with declining sell volume; ",
         "a demand zone sits just below the current level. RSI 61 — room before overbought.",
     ],
-    "trader": [
+}
+
+# The trader reads the research verdict, so its words have to follow it. This
+# was one hardcoded bullish line, which meant a bearish run said "Research
+# verdict is bullish" and then filed a sell — visible now that the transcript
+# puts the ruling and the trader's reasoning next to each other.
+_TRADER_REASONING = {
+    True: [
         "Research verdict is bullish. Technicals show a demand zone below spot; ",
         "proposing a staged entry with a stop under the 20-day moving average.",
+    ],
+    False: [
+        "Research verdict is bearish. Price is rejecting supply overhead; ",
+        "proposing a staged short with a stop above the 20-day moving average.",
     ],
 }
 
@@ -183,7 +194,7 @@ class StubRunner:
 
         # ── Trader
         yield EngineEvent(event="agent.started", data={"agent": "trader", "team": "trader"})
-        for delta in _REASONING["trader"]:
+        for delta in _TRADER_REASONING[bool(bullish)]:
             await self._beat(0.5)
             yield EngineEvent(event="agent.reasoning", data={"agent": "trader", "delta": delta})
         dp = pricing["dp"]

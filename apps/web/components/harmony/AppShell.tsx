@@ -96,10 +96,12 @@ export default function AppShell({
   if (bare || signedIn === false) {
     return (
       <BrandNameProvider value={brandName}>
-        <main id="main" className="page">
-          {children}
-        </main>
-        <footer className="foot">{disclaimer}</footer>
+        <div className="shell-bare">
+          <main id="main" className="page">
+            {children}
+          </main>
+          <footer className="foot">{disclaimer}</footer>
+        </div>
       </BrandNameProvider>
     );
   }

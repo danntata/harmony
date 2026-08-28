@@ -316,6 +316,16 @@ hr { border: none; border-top: 1px solid var(--border); }
   min-height: 100vh;
 }
 
+/* Pre-auth and standalone documents render without the rail, but they still
+   need a full-height column: `.page` is `flex: 1`, and with no flex parent it
+   has nothing to expand against — the footer then sits directly under a short
+   sign-in card, halfway up the screen. */
+.shell-bare {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
 /* ---- Left rail ---------------------------------------------------------- */
 .rail {
   grid-row: 1 / -1;

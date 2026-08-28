@@ -182,7 +182,6 @@ export default function CommandCenter() {
   );
 
   const debateRounds = events.filter((e) => e.event === "debate.round");
-  const reasoning = events.filter((e) => e.event === "agent.reasoning");
   const doneCount = Object.values(agentState).filter((s) => s === "done").length;
 
   /* Specialist reports — one card per agent that filed. The mockup scores each
@@ -207,12 +206,123 @@ export default function CommandCenter() {
 
   const maxTokens = Math.max(1, ...reports.map((r) => r.tokens));
 
-  /* The chain: every meaningful step in order. Reasoning deltas are excluded —
-     there can be hundreds and they are the texture, not the structure. */
-  const chain = useMemo(
-    () => events.filter((e) => e.event !== "agent.reasoning"),
-    [events],
-  );
+  /* ---------------------------------------------------------------------
+     The transcript.
+
+     This used to be the raw event list, and it read like a machine log:
+     twenty numbered steps of which four had any text, the rest "STUDY BULL",
+     "DEBATE", "REPORT BEAR — 0 tokens · $0.0000 · 0ms". The information was
+     there; the shape was wrong.
+
+     The run is not a log, it is a conversation between twelve agents in a
+     fixed order, and each one says exactly one thing. So: one turn per agent,
+     in pipeline order, carrying its finished words.
+
+     Where those words live differs by agent, which is why the log looked
+     empty — half the agents never put prose in `agent.completed`:
+
+       analysts        reasoning deltas, joined (`summary` is the same join)
+       bull / bear     debate.round.bull_summary / .bear_summary, per round
+       research mgr    debate.verdict.research_manager — a structure, stated
+       trader          reasoning deltas, plus the proposal it filed
+       risk trio       one shared risk.assessment — one turn for the team
+       portfolio mgr   decision.final.thesis_summary
+
+     `agent.started` produces no turn at all. It is a liveness signal, and
+     liveness is the roster's job on the right. Nothing here is empty.
+     --------------------------------------------------------------------- */
+  const transcript = useMemo(() => {
+    const turns: {
+      key: string; label: string; team: string; agent: string;
+      text: string; note?: string; round?: string;
+      tokens?: number; cost?: number; latency?: number; at?: string;
+    }[] = [];
+
+    /** Everything an agent said, in order, joined into one paragraph. */
+    const said = (agent: string) => {
+      const deltas = events
+        .filter((e) => e.event === "agent.reasoning" && e.data.agent === agent)
+        .map((e) => String(e.data.delta ?? "").trim())
+        .filter(Boolean);
+      if (deltas.length) return deltas.join(" ");
+      const filed = events.find(
+        (e) => e.event === "agent.completed" && e.data.agent === agent,
+      );
+      const s = filed?.data.summary;
+      return typeof s === "string" ? s.trim() : "";
+    };
+
+    const filedBy = (agent: string) =>
+      events.find((e) => e.event === "agent.completed" && e.data.agent === agent);
+
+    const push = (agent: string, label: string, team: string, text: string,
+                  extra: { note?: string; round?: string; key?: string } = {}) => {
+      if (!text && !extra.note) return;
+      const filed = filedBy(agent);
+      turns.push({
+        key: extra.key ?? agent,
+        agent, label, team, text,
+        note: extra.note,
+        round: extra.round,
+        tokens: Number(filed?.data.tokens) || 0,
+        cost: Number(filed?.data.cost_usd) || 0,
+        latency: Number(filed?.data.latency_ms) || 0,
+        at: filed?.at,
+      });
+    };
+
+    for (const p of PIPELINE.filter((x) => x.team === "Analysts")) {
+      push(p.agent, p.label, p.team, said(p.agent));
+    }
+
+    // The debate is an exchange, so it reads round by round rather than as
+    // two monologues.
+    for (const r of debateRounds) {
+      const n = r.data.round != null ? `Round ${r.data.round} of ${r.data.of ?? "?"}` : undefined;
+      const bull = String(r.data.bull_summary ?? "").trim();
+      const bear = String(r.data.bear_summary ?? "").trim();
+      if (bull) push("bull", "Bull", "Debate", bull, { round: n, key: `bull-${r.seq}` });
+      if (bear) push("bear", "Bear", "Debate", bear, { round: n, key: `bear-${r.seq}` });
+    }
+
+    if (ruling) {
+      const stance = ruling.stance ? String(ruling.stance) : null;
+      const conv = ruling.conviction != null
+        ? `${Math.round(Number(ruling.conviction) * 100)}% conviction` : null;
+      push("research_manager", "Research manager", "Debate", "", {
+        note: [stance ? `Ruled ${stance}` : "Ruled", conv].filter(Boolean).join(" at ")
+          + ". The points on each side are set out above.",
+      });
+    }
+
+    const traderSaid = said("trader");
+    const dir = proposal?.direction ? String(proposal.direction) : null;
+    push("trader", "Trader", "Trader", traderSaid, {
+      note: dir ? `Filed a ${dir} proposal with a stop and a staged entry.` : undefined,
+    });
+
+    // Three risk agents, one shared assessment — one turn for the desk.
+    if (risk) {
+      const parts = [
+        risk.exposure ? `exposure ${risk.exposure}` : null,
+        risk.liquidity ? `liquidity ${risk.liquidity}` : null,
+        risk.volatility ? `volatility ${risk.volatility}` : null,
+      ].filter(Boolean).join(", ");
+      // The verdict is a raw datum ("approve with reduced size"); it starts a
+      // sentence here, so it gets a capital.
+      const v = String(risk.verdict ?? "assessed");
+      push("risk_neutral", "Risk desk", "Risk", "", {
+        key: "risk",
+        note: `${v.charAt(0).toUpperCase()}${v.slice(1)}${parts ? ` — ${parts}` : ""}.`,
+      });
+    }
+
+    const thesis = decision?.thesis_summary;
+    push("portfolio_manager", "Portfolio manager", "PM",
+         typeof thesis === "string" ? thesis.trim() : "");
+
+    return turns;
+  }, [events, debateRounds, ruling, proposal, risk, decision]);
 
   /* Where the consensus landed, on a diverging sell→buy track. Confidence is
      the magnitude; the action supplies the side. */
@@ -464,71 +574,97 @@ export default function CommandCenter() {
       <section className="grid g-12" aria-labelledby="chain-h">
         <div className="card col-8">
           <div className="card__head">
-            <h2 className="card__title" id="chain-h">How the system thought</h2>
-            <span className="t-2xs dim">reasoning chain · top to bottom</span>
+            <h2 className="card__title" id="chain-h">What the desk said</h2>
+            <span className="t-2xs dim">
+              {running ? "in order, as they file" : `${transcript.length} contributions`}
+            </span>
           </div>
 
-          {chain.length === 0 ? (
+          {transcript.length === 0 ? (
             <div className="empty">
-              <p className="empty__title">Nothing yet</p>
-              <p className="empty__body">Each step appears here as it happens.</p>
+              <p className="empty__title">Nothing said yet</p>
+              <p className="empty__body">
+                Each desk appears here as it reaches a view.
+              </p>
             </div>
           ) : (
-            <ol className="chain">
-              {chain.map((e, i) => {
-                const agent = e.data.agent ? String(e.data.agent) : null;
-                /* Only ever render string fields here. Several payloads carry
-                   structured objects (debate.verdict.research_manager, the
-                   trader proposal), and String()-ing one prints
-                   "[object Object]" into the chain. */
-                const raw = e.data.summary ?? e.data.thesis_summary;
-                const body = typeof raw === "string" ? raw.trim() : "";
-                const isLast = i === chain.length - 1;
-                const done = Boolean(completed || failed) || !isLast;
+            <div className="thread">
+              {transcript.map((t, i) => {
+                // A team heading the first time that team speaks — the run has
+                // a shape, and the transcript should show it.
+                const newTeam = i === 0 || transcript[i - 1].team !== t.team;
+                const measured = (t.tokens ?? 0) > 0 || (t.cost ?? 0) > 0;
                 return (
-                  <li className="chain__step" key={e.seq}>
-                    <span
-                      className={`chain__dot ${
-                        done ? "chain__dot--done" : "chain__dot--active"
-                      }`}
-                      aria-hidden="true"
-                    >
-                      {i + 1}
-                    </span>
-                    <div className="chain__meta">
-                      <span className="num t-2xs dim">{clockOf(e.at)}</span>
-                      <span className="pill pill--neutral">
-                        {STAGE_OF[e.event] ?? e.event}
-                      </span>
-                      {agent ? <span className="agent__role">{agent.replace(/_/g, " ")}</span> : null}
-                    </div>
-                    {body ? <div className="chain__body">{body}</div> : null}
-                    {e.event === "agent.completed" ? (
-                      <div className="chain__foot">
-                        {Number(e.data.tokens) || 0} tokens ·{" "}
-                        ${(Number(e.data.cost_usd) || 0).toFixed(4)} ·{" "}
-                        {Number(e.data.latency_ms) || 0}ms
+                  <div key={t.key}>
+                    {newTeam ? (
+                      <div className="row row--between row--baseline mb-3"
+                           style={{ marginTop: i === 0 ? 0 : "var(--sp-2)" }}>
+                        <span className="label label--accent">{t.team}</span>
+                        <span className="divider" style={{ flex: 1, margin: "0 var(--sp-3)" }} />
                       </div>
                     ) : null}
-                  </li>
+
+                    <article className="msg msg--agent">
+                      <span className={`msg__avatar ${AGENT_MOD[t.agent] ?? ""}`} aria-hidden="true">
+                        {t.label.slice(0, 1)}
+                      </span>
+                      <div className="msg__bubble">
+                        <div className="msg__meta">
+                          <span className="w-600">{t.label}</span>
+                          {t.round ? (
+                            <span className="pill pill--neutral">{t.round}</span>
+                          ) : null}
+                          {t.at ? (
+                            <span className="num t-2xs dim">{clockOf(t.at)}</span>
+                          ) : null}
+                        </div>
+                        {t.text ? <p className="msg__text">{t.text}</p> : null}
+                        {t.note ? (
+                          <p className={`t-sm muted${t.text ? " mt-2" : ""}`}>{t.note}</p>
+                        ) : null}
+                        {measured ? (
+                          <p className="t-2xs dim mt-2">
+                            {(t.tokens ?? 0).toLocaleString()} tokens ·{" "}
+                            ${(t.cost ?? 0).toFixed(4)} · {t.latency ?? 0}ms
+                          </p>
+                        ) : null}
+                      </div>
+                    </article>
+                  </div>
                 );
               })}
-            </ol>
+
+              {running ? (
+                <div className="msg msg--agent">
+                  <span className="msg__avatar" aria-hidden="true">·</span>
+                  <div className="msg__bubble">
+                    <span className="thinking" aria-label="A desk is still working">
+                      <span /><span /><span />
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           )}
 
-          {/* Raw reasoning deltas are the texture, not the structure — kept
-              behind a disclosure so the chain stays readable. */}
-          {reasoning.length ? (
-            <details className="disclosure mt-4">
+          {/* The event log is the audit trail, not the reading experience.
+              Kept whole — every event, in sequence — for when the question is
+              "what exactly did the engine emit". */}
+          {events.length ? (
+            <details className="disclosure mt-5">
               <summary>
                 <span className="disclosure__chev" aria-hidden="true">›</span>
-                Raw reasoning ({reasoning.length} deltas)
+                Event log ({events.length} events)
               </summary>
               <div className="disclosure__panel scroll-y max-h-72" ref={logRef}>
-                {reasoning.map((e) => (
+                {events.map((e) => (
                   <p className="t-xs muted" key={e.seq}>
-                    <span className="mono dim">{String(e.data.agent ?? "")}</span>{" "}
-                    {String(e.data.delta ?? "")}
+                    <span className="num dim">{clockOf(e.at)}</span>{" "}
+                    <span className="mono dim">{STAGE_OF[e.event] ?? e.event}</span>{" "}
+                    {e.data.agent ? (
+                      <span className="mono">{String(e.data.agent)}</span>
+                    ) : null}{" "}
+                    {typeof e.data.delta === "string" ? e.data.delta : ""}
                   </p>
                 ))}
               </div>
@@ -536,53 +672,96 @@ export default function CommandCenter() {
           ) : null}
         </div>
 
-        {/* Specialist agents */}
+        {/* The roster. It used to repeat each agent's words, which the
+            transcript now carries — so this answers the other question:
+            who ran, where the run got to, and what it cost. Token meters
+            appear only for the agents that actually consume; the debate and
+            risk desks report through shared events and were showing
+            "0 tokens · $0.0000 · 0ms", which reads as broken rather than
+            as not-applicable. */}
         <div className="col-4 col gap-3">
           <div className="row row--between" style={{ padding: "0 var(--sp-1)" }}>
-            <span className="label">Specialist agents</span>
-            <span className="t-2xs dim">{doneCount}/{PIPELINE.length}</span>
+            <span className="label">The desk</span>
+            <span className="t-2xs dim">{doneCount}/{PIPELINE.length} done</span>
           </div>
 
-          {reports.length === 0 ? (
+          <div className="card card--flush">
+            {TEAMS.map((team) => {
+              const members = PIPELINE.filter((p) => p.team === team);
+              if (!members.length) return null;
+              return (
+                <div key={team} style={{ padding: "var(--sp-3) var(--sp-4)" }}>
+                  <span className="label">{team}</span>
+                  <div className="col gap-2 mt-2">
+                    {members.map((p) => {
+                      const r = reports.find((x) => x.agent === p.agent);
+                      const state = agentState[p.agent];
+                      return (
+                        <div className="row row--between row--baseline" key={p.agent}>
+                          <span className="row gap-2 row--baseline" style={{ minWidth: 0 }}>
+                            <span
+                              className={`chain__dot ${
+                                state === "done" ? "chain__dot--done"
+                                  : state === "active" ? "chain__dot--active" : ""
+                              }`}
+                              aria-hidden="true"
+                              style={{ width: 7, height: 7, fontSize: 0 }}
+                            />
+                            <span className="t-sm truncate">{p.label}</span>
+                          </span>
+                          {r && r.tokens > 0 ? (
+                            <span className="num t-2xs dim nowrap">
+                              {(r.tokens / 1000).toFixed(1)}k · ${r.cost.toFixed(4)}
+                            </span>
+                          ) : (
+                            <span className="t-2xs dim nowrap">
+                              {state === "done" ? "filed" : state === "active" ? "working" : "—"}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {team !== TEAMS[TEAMS.length - 1] ? <div className="card__divider" /> : null}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Where the tokens actually went. Only the agents that consume. */}
+          {reports.some((r) => r.tokens > 0) ? (
             <div className="card">
-              <div className="empty">
-                <p className="empty__body">No desk has filed yet.</p>
+              <div className="card__head">
+                <h3 className="card__title">Token spend</h3>
+                <span className="t-2xs dim">${liveCost.toFixed(4)} total</span>
+              </div>
+              <div className="col gap-3">
+                {reports.filter((r) => r.tokens > 0).map((r) => (
+                  <div key={`${r.agent}-${r.at}`}>
+                    <div className="row row--between row--baseline">
+                      <span className="t-sm truncate">{r.agent.replace(/_/g, " ")}</span>
+                      <span className="num t-2xs dim nowrap">
+                        {r.tokens.toLocaleString()} · {r.latency}ms
+                      </span>
+                    </div>
+                    <div
+                      className="meter mt-1"
+                      role="meter"
+                      aria-valuenow={r.tokens}
+                      aria-valuemin={0}
+                      aria-valuemax={maxTokens}
+                      aria-label={`${r.agent} tokens used`}
+                    >
+                      <div
+                        className="meter__fill"
+                        style={{ ["--fill" as string]: r.tokens / maxTokens }}
+                      />
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
-          ) : (
-            reports.map((r) => (
-              <article className={`agent ${AGENT_MOD[r.agent] ?? ""}`} key={`${r.agent}-${r.at}`}>
-                <div className="agent__head">
-                  <span className="agent__avatar" aria-hidden="true">
-                    {r.agent.slice(0, 1).toUpperCase()}
-                  </span>
-                  <div style={{ minWidth: 0 }}>
-                    <h3 className="agent__name">{r.agent.replace(/_/g, " ")}</h3>
-                    <p className="agent__role">
-                      {r.latency}ms · ${r.cost.toFixed(4)}
-                    </p>
-                  </div>
-                  <p className="agent__score nowrap">
-                    <b>{(r.tokens / 1000).toFixed(1)}k</b> <span>tok</span>
-                  </p>
-                </div>
-                <div
-                  className="meter"
-                  role="meter"
-                  aria-valuenow={r.tokens}
-                  aria-valuemin={0}
-                  aria-valuemax={maxTokens}
-                  aria-label={`${r.agent} tokens used`}
-                >
-                  <div
-                    className="meter__fill"
-                    style={{ ["--fill" as string]: r.tokens / maxTokens }}
-                  />
-                </div>
-                {r.summary ? <p className="agent__quote">{r.summary}</p> : null}
-              </article>
-            ))
-          )}
+          ) : null}
         </div>
       </section>
       {/* ---------- Re-run ---------- */}

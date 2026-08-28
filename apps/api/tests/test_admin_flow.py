@@ -70,16 +70,20 @@ def test_member_cannot_touch_admin(member):
 def test_branding_roundtrip_reflects_in_public_theme(admin_token):
     status, original = _req("GET", "/v1/admin/branding", admin_token)
     assert status == 200
-    status, _ = _req("PUT", "/v1/admin/branding", admin_token, {
-        "brand_name": "Aurelius Wealth",
-        "theme_tokens": {"--gold": "#8a6d3b", "not-a-var": "ignored"},
-    })
-    assert status == 200
-    _, theme = _req("GET", "/v1/public/theme")
-    assert theme["brand_name"] == "Aurelius Wealth"
-    assert theme["theme_tokens"] == {"--gold": "#8a6d3b"}  # non --vars filtered
-    # restore
-    _req("PUT", "/v1/admin/branding", admin_token, original)
+    # The restore MUST be in a finally. Without one, a failing assertion left
+    # this tenant renamed "Aurelius Wealth" for every later run and for anyone
+    # using the dev stack — the rename outlived the failure that caused it.
+    try:
+        status, _ = _req("PUT", "/v1/admin/branding", admin_token, {
+            "brand_name": "Aurelius Wealth",
+            "theme_tokens": {"--gold": "#8a6d3b", "not-a-var": "ignored"},
+        })
+        assert status == 200
+        _, theme = _req("GET", "/v1/public/theme")
+        assert theme["brand_name"] == "Aurelius Wealth"
+        assert theme["theme_tokens"] == {"--gold": "#8a6d3b"}  # non --vars filtered
+    finally:
+        _req("PUT", "/v1/admin/branding", admin_token, original)
 
 
 def test_branding_rejects_non_colour_token_values(admin_token):
