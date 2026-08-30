@@ -49,6 +49,9 @@ release-gate:
 	@until docker compose exec -T worker python -c "import urllib.request;urllib.request.urlopen('http://vibetrading:8000/health')" > /dev/null 2>&1; do sleep 3; done
 	@until curl -sf http://localhost:3000 > /dev/null; do sleep 2; done
 	@sleep 5
+	@# test_admin_flow logs in as the seeded admin and asserts 200, so on a
+	@# clean machine the gate died at its first admin fixture. Idempotent.
+	$(MAKE) seed
 	HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q --ignore=apps/api/tests/test_real_smoke.py
 	$(MAKE) skeleton-check
 	@echo "RELEASE GATE: PASS"

@@ -256,11 +256,27 @@ Full detail in `docs/testing.md`. The essentials:
 
 ```bash
 make test-py                                                    # unit tests, no stack
-HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q   # 112, needs the stack
+make seed                                                       # ← required before the next line
+HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q -rs
 make release-gate                                               # everything, in order
 ```
 
 Integration suites skip themselves without `HARMONY_INTEGRATION=1`.
+
+**`make seed` is a prerequisite, not an option.** `test_admin_flow` logs in as
+`admin@harmonycapital.dev` and asserts 200. That account does not exist on a
+fresh database — §2's "no default password anywhere" is true of the *product*,
+not of the suite. `make release-gate` now runs it for you; a bare pytest run
+does not.
+
+Expect **111 passed, 2 skipped** on a keyless clone, plus one failure in
+`test_terminal_flow` if the `fincept` container is not running. Run with `-rs`:
+the two skips are assertions that need a real Alpha Vantage key and say so.
+A skip there means "this stack cannot prove it", not "this passed".
+
+Note that `make skeleton-check` registers an account, so on a *virgin* stack it
+takes the first-account-becomes-admin slot before you ever open the browser.
+Harmless now, but it means a seeded stack has two admins.
 
 ### Per-suite tenants — read this before writing a test
 
