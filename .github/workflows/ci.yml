@@ -1,9 +1,21 @@
 name: ci
 
+# Every branch, not just main. All work since the walking skeleton has happened
+# on feat/harmony-os-frontend, which this workflow did not match — so for seven
+# weeks CI reported nothing at all on the code being written, while the red runs
+# on main were judging a branch nobody had touched since July. That also meant
+# the gitleaks history scan and both dependency audits were dark on the only
+# branch where new dependencies were landing.
 on:
   push:
-    branches: [main]
   pull_request:
+
+# A push to a branch with an open PR triggers both events. Group them so the
+# second is cancelled rather than run twice, and so pushing a stack of commits
+# leaves one live run instead of six.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   python:
