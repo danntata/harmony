@@ -82,6 +82,27 @@ full 135. Verified from a clean venv on 2026-07-27.
 
 ```bash
 make skeleton-check     # auth + a stub analysis streaming end to end
+make healthcheck        # is the stack serving THIS working tree?
+```
+
+`skeleton-check` proves one happy path. `healthcheck` answers the question that
+path cannot: it catches a crashlooping service (via `RestartCount` — compose
+prints "Up Less than a second" for a container dying in a loop, so the status
+column cannot see it), a container you rebuilt but never recreated, and an
+image built from different source — including a build that **failed**, leaving
+the previous image serving happily.
+
+That last one compares a content fingerprint baked into each image at build
+time against `scripts/source-fingerprint.sh` over the working tree, so use
+`make up` rather than a bare `docker compose up --build -d`: the Makefile
+exports `HARMONY_SOURCE_FP`, and without it images are labelled `unknown` and
+the check can only warn.
+
+It skips `fincept` by default and says so — see §8. `HARMONY_HEALTHCHECK_SKIP`
+overrides.
+
+```bash
+make scan-secrets       # credential shapes in tracked files, offline, <1s
 ```
 
 ---
