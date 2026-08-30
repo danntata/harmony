@@ -91,12 +91,20 @@ def test_performance_reflects_closed_signal_with_alpha():
     admin = _admin()
     _, token = _register()
     _, created = _req("POST", "/v1/analyses", token, {"ticker": ticker})
+    # Both waits below assert that they actually finished. They used to fall
+    # through on timeout, so a worker saturated by the full suite surfaced as
+    # a StopIteration on `recent_closed` 25 lines later — which reads like a
+    # performance-analytics bug rather than "the run never completed".
+    a = {"status": "never polled"}
     deadline = time.time() + 90
     while time.time() < deadline:
         _, a = _req("GET", f"/v1/analyses/{created['id']}", token)
         if a["status"] == "completed":
             break
         time.sleep(2)
+    else:
+        pytest.fail(f"analysis {created['id']} ({ticker}) did not complete "
+                    f"within 90s — last status {a['status']!r}")
 
     _, candles = _req("GET", f"/v1/tickers/{ticker}/candles", token)
     price = float(candles["candles"][-1]["close"])
@@ -108,6 +116,10 @@ def test_performance_reflects_closed_signal_with_alpha():
         if _sql(f"SELECT status FROM signals WHERE ticker = '{ticker}'") == "triggered":
             break
         time.sleep(2)
+    else:
+        pytest.fail(f"signal for {ticker} never reached 'triggered' within 150s "
+                    f"— last status "
+                    f"{_sql(f'SELECT status FROM signals WHERE ticker = {ticker!r}')!r}")
 
     status, perf = _req("GET", "/v1/performance", token)
     assert status == 200

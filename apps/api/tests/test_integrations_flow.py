@@ -47,6 +47,21 @@ def _member():
     return TENANT.token()
 
 
+def _requires_key(slug: str) -> None:
+    """Skip when `slug` has no key on the stack under test.
+
+    `.env.example` ships every provider key blank, so `cp .env.example .env`
+    — the documented fresh-clone path — produces a stack that cannot exercise
+    anything downstream of a real provider. Assertions that need one say so
+    and skip, rather than failing in a way that reads like a product bug.
+    """
+    _, body = _req("GET", "/v1/admin/integrations", _admin())
+    entry = next((i for i in body["items"] if i["slug"] == slug), None)
+    if entry is None or not entry["configured"]:
+        pytest.skip(f"{slug} has no key on this stack — set it in .env or via "
+                    f"Admin → Integrations to exercise this (docs/testing.md)")
+
+
 def test_catalog_lists_with_status_and_is_admin_only():
     token = _admin()
     code, body = _req("GET", "/v1/admin/integrations", token)
@@ -54,12 +69,16 @@ def test_catalog_lists_with_status_and_is_admin_only():
     slugs = {i["slug"] for i in body["items"]}
     assert {"alpha_vantage", "twelvedata", "vt_api_auth", "anthropic",
             "oanda_practice", "fincept_keys"} <= slugs
-    # env-provided keys show as configured from env
-    av = next(i for i in body["items"] if i["slug"] == "alpha_vantage")
-    assert av["configured"] and av["source"] == "env"
     # members are locked out
     code, _ = _req("GET", "/v1/admin/integrations", _member())
     assert code == 403
+
+
+def test_env_provided_key_reports_source_env():
+    _requires_key("alpha_vantage")
+    _, body = _req("GET", "/v1/admin/integrations", _admin())
+    av = next(i for i in body["items"] if i["slug"] == "alpha_vantage")
+    assert av["source"] == "env"
 
 
 def test_save_wins_over_env_in_the_worker_without_restart():
@@ -132,9 +151,10 @@ def test_test_button_reports_specific_errors():
 
 
 def test_degradation_matrix_blocks_the_right_launch():
-    """DoD: with Twelve Data absent and STRICT on, an M15 EURUSD launch is
-    blocked with the actionable message; a D1 equity run (Alpha Vantage
-    present) is untouched. Toggled via the api container's env at runtime."""
+    """DoD (blocking half): with Twelve Data absent and STRICT on, an M15
+    EURUSD launch is blocked with the actionable message. Toggled via the api
+    container's env at runtime. The pass-through half needs a real key and
+    lives in the test below."""
     token = _admin()
     # ensure Twelve Data is absent (registry cleared; .env has no real key)
     _req("DELETE", "/v1/admin/integrations/twelvedata", token)
@@ -144,9 +164,21 @@ def test_degradation_matrix_blocks_the_right_launch():
                           {"ticker": "EURUSD", "timeframe": "15m"})
         assert code == 422, body
         assert "Twelve Data" in body["detail"] and "Admin" in body["detail"]
-        # equity D1 needs Alpha Vantage, which IS set → untouched
+    finally:
+        _set_strict("0")
+
+
+def test_degradation_matrix_leaves_a_satisfied_launch_alone():
+    """DoD (pass-through half): a D1 equity run needs Alpha Vantage, so with
+    that key present STRICT must not block it. Splitting this out keeps the
+    blocking half above running on a keyless clone instead of taking it down
+    with the assertion that a key exists."""
+    _requires_key("alpha_vantage")
+    token = _admin()
+    _set_strict("1")
+    try:
         code, _ = _req("POST", "/v1/analyses", token,
-                      {"ticker": "AAPL", "timeframe": "1d"})
+                       {"ticker": "AAPL", "timeframe": "1d"})
         assert code in (200, 201, 202)
     finally:
         _set_strict("0")

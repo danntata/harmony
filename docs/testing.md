@@ -11,6 +11,29 @@ Three layers, run in this order because each is cheaper than the next.
 Integration suites skip themselves without `HARMONY_INTEGRATION=1`, so a bare
 `pytest` run is safe anywhere.
 
+## Provider keys, and what a keyless clone cannot prove
+
+`.env.example` ships every provider key blank, so the documented fresh-clone
+path (`cp .env.example .env`) produces a stack with no Alpha Vantage key. A few
+assertions genuinely need one — that a key supplied through the environment
+reports `source: "env"`, and that a satisfied data requirement does *not* trip
+the STRICT degradation block.
+
+Those assertions call `_requires_key("alpha_vantage")` and **skip with a
+reason** rather than fail. Run with `-rs` to see what was skipped:
+
+```bash
+HARMONY_INTEGRATION=1 .venv/bin/python -m pytest apps/api/tests -q -rs
+```
+
+A skipped line there means "this stack cannot prove it", not "this passed".
+Set the key in `.env` or through Admin → Integrations to activate them.
+
+The split is deliberate: the keyless half of each behaviour — the catalog
+listing, the admin lockout, the *blocking* side of the degradation matrix —
+still runs unconditionally on a clean clone. Only the half that needs a real
+provider steps aside.
+
 ## Per-suite tenants
 
 **Every integration suite provisions its own tenant.** This is not tidiness; it
