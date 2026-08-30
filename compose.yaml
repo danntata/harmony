@@ -37,6 +37,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/api.Dockerfile
+      labels:
+        harmony.source: ${HARMONY_SOURCE_FP:-unknown}
     environment: &backend_env
       # Runtime role is NOT a superuser — superusers bypass RLS.
       DATABASE_URL: postgresql+asyncpg://harmony_app:${PG_APP_PASSWORD:-harmony_app_dev}@postgres:5432/harmony
@@ -75,6 +77,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/worker.Dockerfile
+      labels:
+        harmony.source: ${HARMONY_SOURCE_FP:-unknown}
       args:
         ENGINE_REAL: ${ENGINE_REAL:-0} # 1 = install tradingagents for ENGINE_MODE=real
     environment:
@@ -116,6 +120,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/worker.Dockerfile
+      labels:
+        harmony.source: ${HARMONY_SOURCE_FP:-unknown}
       args:
         ENGINE_REAL: ${ENGINE_REAL:-0}
     command: ["arq", "harmony_worker.validation.ValidationWorkerSettings"]
@@ -133,6 +139,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/vibetrading.Dockerfile
+      labels:
+        harmony.source: ${HARMONY_SOURCE_FP:-unknown}
     environment:
       API_AUTH_KEY: ${VT_API_AUTH_KEY:-dev-vt-internal-key}
       # the VT agent itself needs an LLM to run backtests ([!] credits)
@@ -155,6 +163,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/operator.Dockerfile
+      labels:
+        harmony.source: ${HARMONY_SOURCE_FP:-unknown}
     environment:
       DATABASE_URL: postgresql+asyncpg://harmony_app:${PG_APP_PASSWORD:-harmony_app_dev}@postgres:5432/harmony
       REDIS_URL: redis://redis:6379
@@ -173,6 +183,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/fincept.Dockerfile
+      labels:
+        harmony.source: ${HARMONY_SOURCE_FP:-unknown}
     environment:
       PUID: "1000"
       PGID: "1000"
@@ -207,6 +219,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/web.Dockerfile
+      labels:
+        harmony.source: ${HARMONY_SOURCE_FP:-unknown}
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     environment:
