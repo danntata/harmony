@@ -127,8 +127,14 @@ def test_role_change_and_self_demotion_guard(admin_token, member):
     status, _ = _req("PUT", f"/v1/admin/users/{target['user_id']}/role",
                      admin_token, {"role": "viewer"})
     assert status == 200
-    me = next(u for u in users["items"] if u["role"] in ("admin", "super_admin"))
-    status, _ = _req("PUT", f"/v1/admin/users/{me['user_id']}/role",
+    # Identify self by id, never by scanning the list for "an admin": that only
+    # resolved to the caller while exactly one admin existed. A stack where the
+    # first registered account became admin (the fresh-deploy path) *and* the
+    # seed ran has two, and the scan then demoted the other one — a clean 200,
+    # so the guard this test exists to prove was never exercised. Same shape as
+    # the untenanted `execution_configs LIMIT 1` read in the bug log.
+    _, whoami = _req("GET", "/v1/auth/me", admin_token)
+    status, _ = _req("PUT", f"/v1/admin/users/{whoami['id']}/role",
                      admin_token, {"role": "member"})
     assert status == 422  # cannot change own role
 
