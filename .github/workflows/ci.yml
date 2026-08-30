@@ -58,6 +58,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # gitleaks scans history
+      - name: Secret scan (shapes, tracked files)
+        run: bash scripts/scan-secrets.sh
       - name: Secret scan (gitleaks)
         uses: gitleaks/gitleaks-action@v2
         env:

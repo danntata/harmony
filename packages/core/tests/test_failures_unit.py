@@ -72,7 +72,7 @@ def test_unknown_failure_falls_back_to_engine_error():
 def test_no_message_carries_the_raw_exception_text():
     """The whole point: raw exception text can carry request URLs and key
     fragments, and it used to go straight to the browser."""
-    secret = "sk-ant-not-a-real-key-000111222"
+    secret = "sk-ant-not-a-real-key-000111222"  # harmony:allow-secret
     for exc in (
         AuthenticationError(f"invalid x-api-key: {secret}"),
         RateLimitError(f"rate limit on {secret}"),
