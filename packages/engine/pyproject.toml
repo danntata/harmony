@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "The only package that touches the TradingAgents framework (docs/08)"
 requires-python = ">=3.12"
 dependencies = [
-    "pydantic>=2.7",
+    "pydantic>=2.7,<3",
 ]
 
 [project.optional-dependencies]

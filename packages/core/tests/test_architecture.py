@@ -171,3 +171,53 @@ class TestTailwindStaysGone:
             if directive.search(s.read_text(errors="ignore"))
         ]
         assert not offenders, f"stylesheet pulls Tailwind in: {offenders}"
+
+
+class TestDependenciesHaveCeilings:
+    """Every dependency must have an upper bound.
+
+    `mcp>=1.2` was unbounded, so a clean build resolved 2.1.1 — the release
+    that renamed FastMCP — and the operator deck crashlooped on import having
+    never started. That was not a slip: at the time every dependency in the
+    repo was an unbounded `>=`, about thirty of them, any of which could float
+    a major on any rebuild.
+
+    This is a ratchet. It does not care which ceiling you picked; it cares that
+    you picked one, so that taking a new major is a deliberate act with a diff
+    attached rather than a side effect of rebuilding on a Tuesday.
+    """
+
+    PYPROJECTS = (
+        "packages/core/pyproject.toml",
+        "packages/engine/pyproject.toml",
+        "apps/api/pyproject.toml",
+        "apps/worker/pyproject.toml",
+        "apps/operator-api/pyproject.toml",
+    )
+    # Workspace siblings are version-locked by living in this repo.
+    LOCAL = ("harmony-core", "harmony-engine", "harmony-api", "harmony-worker")
+
+    def _deps(self, rel: str) -> list[str]:
+        import tomllib
+        data = tomllib.loads((REPO / rel).read_text())
+        return data.get("project", {}).get("dependencies", [])
+
+    def test_every_pyproject_is_covered(self) -> None:
+        """Guards the test below from going vacuous if a file moves."""
+        for rel in self.PYPROJECTS:
+            assert (REPO / rel).exists(), f"{rel} missing — update this list"
+        assert sum(len(self._deps(r)) for r in self.PYPROJECTS) > 20
+
+    def test_no_dependency_is_unbounded(self) -> None:
+        offenders = []
+        for rel in self.PYPROJECTS:
+            for spec in self._deps(rel):
+                name = re.split(r"[><=!~\[]", spec, maxsplit=1)[0].strip()
+                if name in self.LOCAL:
+                    continue
+                if not any(m in spec for m in ("<", "==", "~=")):
+                    offenders.append(f"{rel}: {spec}")
+        assert not offenders, (
+            "these dependencies can float to a new major on any rebuild:\n  "
+            + "\n  ".join(offenders)
+        )

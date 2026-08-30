@@ -9,9 +9,9 @@ dependencies = [
     # 2.1.1 on a fresh build and the container crashlooped on import. Lift this
     # only together with the server.py migration.
     "mcp>=1.2,<2",
-    "uvicorn[standard]>=0.30",
-    "redis>=5.0",
-    "arq>=0.26",
+    "uvicorn[standard]>=0.30,<1",
+    "redis>=5.0,<6",
+    "arq>=0.26,<1",
     "harmony-core",
 ]
 

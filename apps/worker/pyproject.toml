@@ -6,10 +6,10 @@ requires-python = ">=3.12"
 # harmony-core and harmony-engine are sibling workspace packages installed
 # explicitly by infra/docker/worker.Dockerfile.
 dependencies = [
-    "arq>=0.26",
-    "redis>=5.0",
-    "pywebpush>=2.0",
-    "httpx>=0.27",
+    "arq>=0.26,<1",
+    "redis>=5.0,<6",
+    "pywebpush>=2.0,<3",
+    "httpx>=0.27,<1",
 ]
 
 [build-system]

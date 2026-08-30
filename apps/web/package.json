@@ -9,7 +9,7 @@
   "dependencies": {
     "framer-motion": "^12.0.0",
     "lightweight-charts": "^5.0.0",
-    "next": "15.3.5",
+    "next": "15.5.24",
     "react": "19.1.0",
     "react-dom": "19.1.0"
   },
@@ -18,5 +18,12 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "typescript": "^5.8.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "postcss": "^8.5.26",
+      "nanoid": "^3.3.18",
+      "sharp": "^0.35.4"
+    }
   }
 }
