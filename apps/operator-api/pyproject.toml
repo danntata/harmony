@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Harmony Operator API — MCP surface for the Fincept command deck (read + judge, never execute)"
 requires-python = ">=3.12"
 dependencies = [
-    "mcp>=1.2",
+    # Upper bound is load-bearing: mcp 2.x renamed FastMCP to MCPServer and
+    # changed the decorator surface, so an unbounded ">=1.2" silently picked up
+    # 2.1.1 on a fresh build and the container crashlooped on import. Lift this
+    # only together with the server.py migration.
+    "mcp>=1.2,<2",
     "uvicorn[standard]>=0.30",
     "redis>=5.0",
     "arq>=0.26",
