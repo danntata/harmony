@@ -34,9 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      - uses: pnpm/action-setup@v4 # version comes from package.json packageManager
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -70,9 +68,7 @@ jobs:
           uv venv
           uv pip install ./packages/core ./packages/engine ./apps/api ./apps/worker pip-audit
           uv run pip-audit --skip-editable
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+      - uses: pnpm/action-setup@v4 # version comes from package.json packageManager
       - uses: actions/setup-node@v4
         with:
           node-version: 22
