@@ -125,15 +125,19 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 
 ---
 
-## Phase 9 — Billing, tiers, and admin panel
+## Phase 9 — Admin panel
 
-**Context update (user, 2026-07-11): billing/tiers/pricing DEFERRED — build only the admin panel + audit log now.**
+**Context update (user, 2026-08-30): billing, tiers and pricing are CANCELLED, not
+deferred. Harmony is a single-operator system; there is nobody to bill, no seats
+to count and no tier to gate. The three items that were parked here are struck
+below rather than deleted, so a reader who remembers them finds out what
+happened instead of wondering.**
 
-- [ ] *(DEFERRED)* Stripe: products for Free/Pro/Professional/Institutional, checkout + customer portal, webhook handler (subscription state → `tenant_subscriptions`).
-- [ ] *(DEFERRED)* Feature gate service (server-side, single source of truth): analyses/month quota, debate depth cap, PDF export, push channels, Strategy Lab access, seat count. Gates enforced in API, mirrored as UI locks with upgrade CTA.
+- ~~Stripe: products for Free/Pro/Professional/Institutional, checkout + customer portal, webhook handler.~~ **Cancelled** — single-operator.
+- ~~Feature gate service: analyses/month quota, debate depth cap, seat count, upgrade CTAs.~~ **Cancelled** — single-operator. The spend brakes that survive are `MAX_ANALYSES_PER_DAY` and `MAX_CONCURRENT_ANALYSES`, which exist to bound an unattended scheduler's API bill, not to sell a plan.
 - [x] Admin panel `/admin` (admin/super_admin): user + membership management, tenant branding editor (live theme preview), LLM provider/model config per tenant with cost-tier presets, data-provider keys (encrypted at rest), notification template editor, usage view (basic counts/cost until Phase 7 lands). *(migration 0006; tenant LLM config feeds real-engine runs; templates render into emails with variable whitelist; keys AES-GCM write-only; 6 admin integration tests)*
 - [x] Audit log of all admin actions (`audit_log` table, immutable insert-only). *(DB-grant enforced: DELETE as harmony_app → permission denied, covered by test)*
-- [ ] *(DEFERRED)* Pricing page (public, tenant-branded) with tier comparison; PostHog A/B flag scaffold on copy.
+- ~~Pricing page with tier comparison; PostHog A/B flag scaffold on copy.~~ **Cancelled** — single-operator.
 
 ---
 
@@ -142,7 +146,7 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 - [x] Performance module `/performance`: from `decisions` + realized returns (Phase 1 ingestion + Phase 8 outcomes) — per-agent-stage accuracy trend, decision outcome distribution, realized alpha vs SPY per decision, signal effectiveness table, reflection excerpts ("what the fund learned"). *(built on signal outcomes: distribution, by-rating effectiveness, monthly trend, alpha table; per-agent trends + reflections marked pending in UI until Phase 1 decision-log ingestion unblocks)*
 - [x] Backfill job: for aged decisions without outcomes, fetch realized returns and compute alpha. *(alpha computed at close + nightly backfill cron; shorts benchmarked vs −SPY, documented)*
 - [x] Market Intelligence Hub `/markets`: index overview, sector rotation heatmap, fear/greed composite (documented methodology), economic calendar (provider TBD — pick free-tier-friendly source), trending tickers by analysis volume across the platform (anonymized). *(calendar = Alpha Vantage EARNINGS_CALENDAR, 24h cache, graceful 'unavailable' state; trending kept tenant-scoped — cross-tenant would fight RLS; fear/greed = breadth+momentum+calm composite with methodology in UI)*
-- [x] Daily AI market brief: scheduled digest generated from the day's completed analyses + market data, delivered via Phase 5 digest channel (tier-gated Pro+). *(opt-in 'digest' type — absent pref = OFF; 11:00 UTC cron + admin trigger; tier gate attaches when billing un-defers; opt-in/off both covered by tests)*
+- [x] Daily AI market brief: scheduled digest generated from the day's completed analyses + market data, delivered via Phase 5 digest channel (tier-gated Pro+). *(opt-in 'digest' type — absent pref = OFF; 11:00 UTC cron + admin trigger; opt-in/off both covered by tests. The tier gate this once promised is cancelled with Phase 9.)*
 
 ---
 
@@ -151,7 +155,7 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 - [x] Backtest engine wrapper: run the engine's decision logic over a historical date range for a ticker set (respecting the framework's backtesting date fidelity), sandboxed as long-running arq jobs with progress SSE (reuse hub). *(amended per rule 6: progress via 2s polling on the backtest row — the SSE hub is analysis-keyed; upgrade path noted. Stub runs use speed=0.01 inside backtests — no UX pacing needed)*
 - [x] Strategy config model: saved strategies (tickers, cadence, depth, provider, sizing rules), versioned. *(same-name saves bump version; list shows latest per name + all versions; migration 0009)*
 - [x] Results UI: equity curve vs SPY, drawdown, win rate, per-decision drill-in to the memo that drove it; compare two strategies side by side. *(curve overlay incl. compare-with; trades table with ratings; verified in browser)*
-- [x] Guardrails: Institutional tier only, hard cost ceiling per backtest with pre-run estimate + confirm. *(BACKTEST_COST_CEILING_USD env, default $20 — over-ceiling and unconfirmed both 422, covered by tests; tier gate attaches when billing un-defers)*
+- [x] Guardrails: Institutional tier only, hard cost ceiling per backtest with pre-run estimate + confirm. *(BACKTEST_COST_CEILING_USD env, default $20 — over-ceiling and unconfirmed both 422, covered by tests. The tier gate is cancelled with Phase 9; the cost ceiling stays, and it is the shape the daily USD ceiling follows.)*
 
 ---
 
@@ -231,7 +235,7 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 - [x] **Graphical VT surface inside Harmony (`/validation`):** this is a first-class product surface, not a JSON dump — equity curve of the backtested setup, drawdown profile, R-multiple distribution, Monte Carlo cone, walk-forward windows, trade-level attribution table, regime breakdown. Frost-glass tokens, tenant-themed, same chart language as the rest of the app. Pending/failed/unavailable states designed. **DoD:** a user can read the full quant verdict without ever seeing Vibe-Trading's own UI. *(DoD met 2026-07-16: /validation/{signalId} — dual verdicts header + conviction dial, metric tiles, equity curve + drawdown profile, trade-outcome histogram, walk-forward table, trade-level attribution, cache banner; pending state self-refreshes, unavailable/failed states designed with attempts + diagnostic. Verified in-browser against a synthetic validated row (real VT metrics are credits-gated); artifact parsing is shape-tolerant.)*
 - [x] **Signal card integration:** "AI Fund verdict" vs "Quant desk validation" side by side, composite conviction dial, drill-through to `/validation`. Backtest-≠-future-results disclaimer attached. *(DoD met: QuantChip on idea cards — status badge, win rate, cache provenance, ConvictionDial, drill-through to /validation; Disclaimer gains `backtest` variant.)*
 - [x] **Validation cache (cost control, not a nice-to-have):** cache key = (symbol, timeframe, direction, normalized entry/SL/TP geometry, engine version); TTL of one candle period for the timeframe. Identical setups reuse the prior VT run instead of burning a fresh backtest. Cache hit surfaced in the UI as "validated against run from <time>". **DoD:** two identical XAUUSD-H4 signals inside the TTL trigger exactly one VT run; changing the stop by one pip busts the cache. *(Key/TTL logic golden-tested incl. one-pip bust at instrument precision; redis vtcache:{sha256} with one-candle TTL wired in the job. [!] end-to-end single-run proof needs a metric-producing VT run — credits-gated; replay once LLM credits exist.)*
-- [x] **Observability + quotas:** VT calls traced with signal_id correlation; VT run duration/failure rate and **cache hit rate** on the operator dashboard; per-tenant validation quota enforced pre-enqueue (validations are compute-heavy). *(DoD met: GET /v1/admin/validation-stats (status counts, failure rate, cache hit rate, avg duration, quota today) + admin Usage tab tile; VALIDATIONS_PER_TENANT_PER_DAY redis counter checked pre-enqueue, over-quota signals get a visible `unavailable` row; validation jobs log with signal_id correlation.)*
+- [x] **Observability + quotas:** VT calls traced with signal_id correlation; VT run duration/failure rate and **cache hit rate** on the operator dashboard; per-tenant validation quota enforced pre-enqueue (validations are compute-heavy). *(DoD met: GET /v1/admin/validation-stats (status counts, failure rate, cache hit rate, avg duration, quota today) + admin Usage tab tile; MAX_VALIDATIONS_PER_DAY redis counter checked pre-enqueue, over-quota signals get a visible `unavailable` row; validation jobs log with signal_id correlation.)*
 
 ---
 
@@ -271,7 +275,7 @@ Status legend: `[ ]` todo · `[x]` done · `[~]` in progress (only one `[~]` all
 - [x] Alpha bench bridge *(amended per rule 6 after live verification: the pinned sidecar benches FIXED universes — sp500/csi300/btc-usdt — not arbitrary watchlists; watchlist universes queued as an upstream contribution. Progress is mirrored from VT's SSE into the row and polled by the UI.)*: worker job (`run_alpha_bench`, sidecar arq queue) kicks off `/alpha/bench|compare`, streams progress/result/error events into `alpha_benchmarks` (migration 0017, RLS'd). **DoD (met 2026-07-17):** benching `academic` and `gtja191` on sp500 completes with ranked IC/IR results persisted (real Yahoo data, keyless — no LLM needed for benches); sidecar death leaves a clean `failed` row with diagnostic (test_alpha_flow.py, 4 green). [!] btc-usdt universe unusable on this network (www.okx.com does not resolve — regional block).
 - [x] Alpha Library UI in Strategy Lab: browse/search the 460 factors by zoo and category, view formula + source + license attribution, bench a selected zoo or shortlist against the user's universe, head-to-head compare view ranked by IC/IR with gap-to-leader. Frost-glass, same chart language as `/validation`. **DoD:** a user can go from "which momentum factors still work on my FX watchlist" to a ranked answer without leaving Harmony. *(DoD met: /lab Alpha Zoo section — 5 zoo tabs w/ counts + license attribution, search, factor table w/ theme/universe tags, bench launcher (supported universes only), live progress bar, alive/reversed/dead chips, ranked IC/IR table w/ gap-to-leader, recent-bench chips; for FX watchlists the answer is the applicability explanation, verified in-browser.)*
 - [x] FX/metal applicability guard: most of these zoos are cross-sectional equity factors — they are **not** all meaningful on a 6-pair FX universe. Tag each zoo/family with the asset classes it's valid for, and refuse (with an explanation, not a silent bad number) benches that don't make statistical sense. **DoD:** attempting to bench `gtja191` on a 4-symbol FX watchlist returns a clear "insufficient cross-section / not applicable" explanation rather than a meaningless IC. *(DoD met: applicability_error() — grounded in the verified fact that upstream ships NO FX universe and factors are cross-sectional; API 422s with the explanation, test-asserted.)*
-- [x] Gating + cost: Professional/Institutional tiers; pre-run cost estimate; counts against the tenant's compute quota. *(Quota: ALPHA_BENCHES_PER_TENANT_PER_DAY (5) enforced pre-enqueue w/ 429; pre-run estimate (factor count × universe weight) returned at kickoff and shown in UI. Tier gating deferred with Phase 9 billing, consistent with the standing deferral.)*
+- [x] Gating + cost: Professional/Institutional tiers; pre-run cost estimate; counts against the tenant's compute quota. *(Quota: MAX_ALPHA_BENCHES_PER_DAY (5) enforced pre-enqueue w/ 429; pre-run estimate (factor count × universe weight) returned at kickoff and shown in UI. Tier gating deferred with Phase 9 billing, consistent with the standing deferral.)*
 
 **Shadow Account → "what your discipline cost you"**
 
@@ -433,7 +437,7 @@ up when credits do. **Pine Script is parsed for concepts, never executed**
   (e.g. an equity-only mean-reversion spec against an FX-only universe) with an
   explanation, not a bad number; pre-run estimate of scan time + the debate cost
   the top-K will incur (surfaced like the watchlist cadence card). **DoD:** an
-  inapplicable scan returns a clear explanation;  the estimate names the K debates that will follow. *(DoD met: scan_applicability refuses e.g. an equity-only spec on an fx/metal/index universe with an explanation (422, tested); the kickoff estimate returns universe_size + est_seconds + escalates_top_k (the 5 debates SIH-C runs); daily SCANS_PER_TENANT_PER_DAY quota (429).)*
+  inapplicable scan returns a clear explanation;  the estimate names the K debates that will follow. *(DoD met: scan_applicability refuses e.g. an equity-only spec on an fx/metal/index universe with an explanation (422, tested); the kickoff estimate returns universe_size + est_seconds + escalates_top_k (the 5 debates SIH-C runs); daily MAX_SCANS_PER_DAY quota (429).)*
 
 ## Phase SIH-C — Funnel into the pipeline + Mission Control
 

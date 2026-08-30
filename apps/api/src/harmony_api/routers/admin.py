@@ -510,7 +510,7 @@ async def validation_stats(request: Request, auth: Auth, session: TenantSession)
     ).scalar_one()
     total = sum(by_status.values())
     terminal = by_status.get("validated", 0) + by_status.get("unavailable", 0)
-    quota = int(os.environ.get("VALIDATIONS_PER_TENANT_PER_DAY", "50"))
+    quota = int(os.environ.get("MAX_VALIDATIONS_PER_DAY", "50"))
     used_today = await request.app.state.redis.get(
         f"vtquota:{auth.tenant_id}:{date.today().isoformat()}"
     )

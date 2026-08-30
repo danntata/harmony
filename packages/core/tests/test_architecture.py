@@ -101,36 +101,45 @@ def services() -> dict:
     return yaml.safe_load((REPO / "compose.yaml").read_text())["services"]
 
 
-class TestInternalServicesArePrivate:
-    """PICKUP §3.3 and the operator guardrail: some services are internal-only.
+class TestNothingIsPubliclyBound:
+    """No service may publish on 0.0.0.0.
 
-    `vibetrading` is server-to-server and must never be publicly exposed.
-    `operator-api` is the MCP surface the command deck talks to; publishing it
-    would put the surface that can trigger analyses on a host port.
+    This replaces an earlier "operator-api and vibetrading publish no ports"
+    rule. That was the right invariant while the deck's only client sat on the
+    compose network, but it blocked the two things a single operator actually
+    wants — MCP clients reaching the read-only surface, and an Engines page
+    that can link to a service's own docs.
 
-    `test_operator_api_publishes_no_ports` asserts the same thing at runtime via
-    `docker compose port`. This one reads the file, so it also holds when the
-    stack is down, and it fails at commit time rather than after a deploy.
+    "Nothing binds 0.0.0.0" is the invariant that was always doing the real
+    work, and it is strictly broader: api, web, postgres and mailhog published
+    on every interface with no test covering them at all. Docker binds to
+    0.0.0.0 unless told otherwise, so on a VPS that was the whole internet in
+    front of a system that can place trades.
+
+    Reaching any of it from another machine should be a deliberate act — an SSH
+    tunnel, or HARMONY_BIND set to a Tailscale address.
     """
 
-    INTERNAL = ("operator-api", "vibetrading")
+    def test_services_exist(self, services: dict) -> None:
+        """Guards against passing by vacuity if the file is restructured."""
+        assert len(services) >= 8, f"only {len(services)} services parsed"
 
-    def test_internal_services_exist(self, services: dict) -> None:
-        missing = [s for s in self.INTERNAL if s not in services]
-        assert not missing, (
-            f"{missing} not in compose.yaml — renamed? This test cannot guard a "
-            "service it cannot find, and would otherwise pass by vacuity."
-        )
-
-    def test_internal_services_publish_no_ports(self, services: dict) -> None:
-        offenders = {
-            name: services[name]["ports"]
-            for name in self.INTERNAL
-            if services[name].get("ports")
-        }
+    def test_no_service_publishes_on_all_interfaces(self, services: dict) -> None:
+        offenders = []
+        for name, cfg in services.items():
+            for entry in (cfg.get("ports") or []):
+                # Long form: {published, host_ip}. Short form: "IP:HOST:CONT"
+                # or "HOST:CONT" — the latter means every interface.
+                if isinstance(entry, dict):
+                    host_ip = entry.get("host_ip") or "0.0.0.0"
+                else:
+                    parts = str(entry).split(":")
+                    host_ip = parts[0] if len(parts) >= 3 else "0.0.0.0"
+                if not host_ip.startswith(("127.", "localhost", "${")):
+                    offenders.append(f"{name}: {entry} (binds {host_ip})")
         assert not offenders, (
-            "these services are internal-only and must not publish host ports: "
-            f"{offenders}"
+            "these publish on every interface; bind them to "
+            "${HARMONY_BIND:-127.0.0.1} instead:\n  " + "\n  ".join(offenders)
         )
 
 

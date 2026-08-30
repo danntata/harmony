@@ -11,7 +11,7 @@ from harmony_core.instruments import classify
 from harmony_core.models import Analysis
 
 from ..deps import Auth, TenantSession
-from ..rate_limit import check_tenant_concurrency, check_user_daily_limit
+from ..rate_limit import check_concurrency, check_user_daily_limit
 from ..sse import event_stream
 
 router = APIRouter(tags=["analyses"])
@@ -48,7 +48,7 @@ async def create_analysis(
     body: CreateAnalysis, request: Request, auth: Auth, session: TenantSession
 ):
     await check_user_daily_limit(request.app.state.redis, auth.user_id)
-    await check_tenant_concurrency(session, auth.tenant_id)
+    await check_concurrency(session, auth.tenant_id)
 
     ticker = body.ticker.upper().strip().rstrip("+")
 

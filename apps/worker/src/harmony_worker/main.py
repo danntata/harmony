@@ -268,7 +268,7 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
 
                 from .validation import VALIDATION_QUEUE
 
-                quota = int(os.environ.get("VALIDATIONS_PER_TENANT_PER_DAY", "50"))
+                quota = int(os.environ.get("MAX_VALIDATIONS_PER_DAY", "50"))
                 qkey = f"vtquota:{tenant_id}:{_date.today().isoformat()}"
                 used = await ctx["redis"].incr(qkey)
                 if used == 1:
@@ -936,7 +936,7 @@ async def run_scheduled_analyses(ctx) -> None:
     from harmony_core.timeframes import due_boundary
 
     now = datetime.now(timezone.utc)
-    concurrent_cap = int(os.environ.get("TENANT_CONCURRENT_ANALYSES", "3"))
+    concurrent_cap = int(os.environ.get("MAX_CONCURRENT_ANALYSES", "3"))
 
     async with ctx["db"]() as session:
         tenant_ids = (await session.execute(select(Tenant.id))).scalars().all()

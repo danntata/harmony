@@ -10,7 +10,9 @@ services:
       POSTGRES_PASSWORD: ${PG_PASSWORD:-harmony_dev}
       PG_APP_PASSWORD: ${PG_APP_PASSWORD:-harmony_app_dev}
     ports:
-      - "5432:5432" # dev convenience; remove for production
+      # Loopback only. Three integration suites connect from the host, so this
+      # cannot simply be dropped — but it must never be reachable off-box.
+      - "${HARMONY_BIND:-127.0.0.1}:5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./infra/docker/postgres-init:/docker-entrypoint-initdb.d:ro
@@ -48,8 +50,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ENGINE_MODE: ${ENGINE_MODE:-stub}
       JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-me}
-      ANALYSES_PER_USER_PER_DAY: ${ANALYSES_PER_USER_PER_DAY:-25}
-      TENANT_CONCURRENT_ANALYSES: ${TENANT_CONCURRENT_ANALYSES:-3}
+      HARMONY_OPEN_REGISTRATION: ${HARMONY_OPEN_REGISTRATION:-0}
+      MAX_ANALYSES_PER_DAY: ${MAX_ANALYSES_PER_DAY:-25}
+      MAX_CONCURRENT_ANALYSES: ${MAX_CONCURRENT_ANALYSES:-3}
       # dev default = base64("0"*32); any real deployment must set its own
       SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:-MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=}
       TWELVEDATA_API_KEY: ${TWELVEDATA_API_KEY:-}
@@ -60,7 +63,7 @@ services:
       VT_API_AUTH_KEY: ${VT_API_AUTH_KEY:-dev-vt-internal-key}
       FINCEPT_URL: http://fincept:3000
     ports:
-      - "8000:8000"
+      - "${HARMONY_BIND:-127.0.0.1}:8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -159,6 +162,13 @@ services:
     stop_grace_period: 20s
 
   operator-api:
+    # Loopback publish so your own MCP clients (Claude Code, etc.) can reach it
+    # from this machine. It was unpublished when its only consumer was the
+    # Fincept container on the compose network; Fincept now reads Postgres
+    # views instead, and this surface is kept for you. Read-only tools only —
+    # test_guardrail_no_execution_tool asserts nothing here can place an order.
+    ports:
+      - "${HARMONY_BIND:-127.0.0.1}:9100:9100"
     restart: unless-stopped
     build:
       context: .
@@ -170,7 +180,7 @@ services:
       REDIS_URL: redis://redis:6379
       OPERATOR_TENANT_ID: ${OPERATOR_TENANT_ID:-00000000-0000-0000-0000-000000000001}
       OPERATOR_TOKEN: ${OPERATOR_TOKEN:-dev-operator-token}
-      TENANT_CONCURRENT_ANALYSES: ${TENANT_CONCURRENT_ANALYSES:-3}
+      MAX_CONCURRENT_ANALYSES: ${MAX_CONCURRENT_ANALYSES:-3}
     # NO published ports — MCP clients (Fincept's node editor) reach it as
     # http://operator-api:9100/mcp on the compose network only.
     depends_on:
@@ -212,7 +222,7 @@ services:
     restart: unless-stopped
     image: mailhog/mailhog:v1.0.1 # dev SMTP sink; Resend replaces it in prod
     ports:
-      - "8025:8025" # web UI to inspect sent mail
+      - "${HARMONY_BIND:-127.0.0.1}:8025:8025" # web UI to inspect sent mail
 
   web:
     restart: unless-stopped
@@ -228,7 +238,7 @@ services:
       # request time — this is how runtime theming avoids rebuilds.
       API_INTERNAL_URL: http://api:8000
     ports:
-      - "3000:3000"
+      - "${HARMONY_BIND:-127.0.0.1}:3000:3000"
     depends_on:
       api:
         condition: service_healthy

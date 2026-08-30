@@ -672,8 +672,8 @@ All via `.env` (see `.env.example`). The knobs you'll actually touch:
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | LLM for the real engine **and** the Quant Desk's agentic runs |
 | `ALPHA_VANTAGE_API_KEY` · `TWELVEDATA_API_KEY` · `FRED_API_KEY` | market data (equities / FX+metal / macro) |
 | `LLM_PROVIDER` · `DEEP_THINK_LLM` · `QUICK_THINK_LLM` · `MAX_DEBATE_ROUNDS` | engine defaults (also per-tenant in Admin → Engine) |
-| `ANALYSES_PER_USER_PER_DAY` · `TENANT_CONCURRENT_ANALYSES` | rate & concurrency limits |
-| `VALIDATIONS_PER_TENANT_PER_DAY` · `ALPHA_BENCHES_PER_TENANT_PER_DAY` | Quant Desk compute quotas |
+| `MAX_ANALYSES_PER_DAY` · `MAX_CONCURRENT_ANALYSES` | rate & concurrency limits |
+| `MAX_VALIDATIONS_PER_DAY` · `MAX_ALPHA_BENCHES_PER_DAY` | Quant Desk compute quotas |
 | `CONVICTION_W_HARMONY` · `CONVICTION_W_EMPIRICAL` | conviction-blend weights (formula v1) |
 | `JWT_SECRET` · `SECRET_ENCRYPTION_KEY` | auth signing & at-rest encryption (**set your own in any real deployment**) |
 | `VAPID_*` · `RESEND_API_KEY` / `SMTP_*` | web-push and email delivery |

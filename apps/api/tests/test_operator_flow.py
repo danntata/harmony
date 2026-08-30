@@ -82,11 +82,27 @@ def _admin():
     return body["access_token"]
 
 
-def test_operator_api_publishes_no_ports():
+def test_operator_api_is_not_publicly_bound():
+    """Loopback only — never every interface.
+
+    This used to assert the deck published NO ports, which was right while its
+    only client was the Fincept container on the compose network. Fincept now
+    reads Postgres views instead, and the surface is kept for the operator's own
+    MCP clients, which run on this machine and need a host port.
+
+    So the invariant moved rather than relaxed: what protected us was never
+    "unpublished", it was "unreachable from the network". `test_token_required`
+    and `test_guardrail_no_execution_tool` still hold the rest of the line.
+    """
     ports = subprocess.run(["docker", "compose", "port", "operator-api", "9100"],
                            capture_output=True, text=True)
     out = ports.stdout.strip()
-    assert out == "" or out.endswith(":0"), f"operator-api must not publish: {out}"
+    if not out or out.endswith(":0"):
+        return  # unpublished is still fine
+    host = out.rsplit(":", 1)[0]
+    assert host in ("127.0.0.1", "localhost", "[::1]"), (
+        f"operator-api must not be reachable off-box: {out}"
+    )
 
 
 def test_token_required():

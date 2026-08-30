@@ -3,7 +3,7 @@
 Run against the live compose stack with the tenant concurrency cap raised
 (the cap is policy, not capacity):
 
-    TENANT_CONCURRENT_ANALYSES=100 docker compose up -d api
+    MAX_CONCURRENT_ANALYSES=100 docker compose up -d api
     .venv/bin/python scripts/loadtest.py
     docker compose up -d api   # restore the default cap
 

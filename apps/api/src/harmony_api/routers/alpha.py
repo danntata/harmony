@@ -82,7 +82,7 @@ async def kickoff_bench(
         raise HTTPException(422, denial)
 
     # compute quota (benches are the heaviest thing a tenant can run)
-    quota = int(os.environ.get("ALPHA_BENCHES_PER_TENANT_PER_DAY", "5"))
+    quota = int(os.environ.get("MAX_ALPHA_BENCHES_PER_DAY", "5"))
     qkey = f"alphaquota:{auth.tenant_id}:{date.today().isoformat()}"
     used = await request.app.state.redis.incr(qkey)
     if used == 1:

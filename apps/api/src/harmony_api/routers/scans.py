@@ -64,7 +64,7 @@ async def kickoff_scan(body: ScanIn, request: Request, auth: Auth,
         raise HTTPException(422, denial)
 
     # daily scan quota (scans are cheap, but the debates they trigger aren't)
-    quota = int(os.environ.get("SCANS_PER_TENANT_PER_DAY", "20"))
+    quota = int(os.environ.get("MAX_SCANS_PER_DAY", "20"))
     qkey = f"scanquota:{auth.tenant_id}:{date.today().isoformat()}"
     used = await request.app.state.redis.incr(qkey)
     if used == 1:

@@ -78,11 +78,11 @@ def client_ip(request) -> str:
 
 
 def _per_day_limit() -> int:
-    return int(os.environ.get("ANALYSES_PER_USER_PER_DAY", "25"))
+    return int(os.environ.get("MAX_ANALYSES_PER_DAY", "25"))
 
 
 def _concurrent_limit() -> int:
-    return int(os.environ.get("TENANT_CONCURRENT_ANALYSES", "3"))
+    return int(os.environ.get("MAX_CONCURRENT_ANALYSES", "3"))
 
 
 async def check_user_daily_limit(redis, user_id: uuid.UUID) -> None:
@@ -100,7 +100,7 @@ async def check_user_daily_limit(redis, user_id: uuid.UUID) -> None:
         )
 
 
-async def check_tenant_concurrency(session: AsyncSession, tenant_id: uuid.UUID) -> None:
+async def check_concurrency(session: AsyncSession, tenant_id: uuid.UUID) -> None:
     running = (
         await session.execute(
             select(func.count())

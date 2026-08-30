@@ -378,7 +378,7 @@ async def trigger_analysis(symbol: str, timeframe: str = "1d",
     symbol = symbol.upper().strip()
     if timeframe not in ("15m", "1h", "4h", "1d"):
         return {"error": f"unsupported timeframe '{timeframe}'"}
-    cap = int(os.environ.get("TENANT_CONCURRENT_ANALYSES", "3"))
+    cap = int(os.environ.get("MAX_CONCURRENT_ANALYSES", "3"))
     async with tenant_session() as session:
         running = (await session.execute(
             select(Analysis).where(Analysis.status.in_(("queued", "running")))

@@ -145,6 +145,14 @@ else
   bad "web not answering on :3000" "docker compose logs --tail=40 web"
 fi
 
+# Registration is a first-run door on a single-operator system. If it is still
+# open on something that can place trades, that is worth seeing every time.
+if [[ "$(docker compose exec -T api printenv HARMONY_OPEN_REGISTRATION 2>/dev/null | tr -d '\r')" == "1" ]]; then
+  warn "registration is OPEN (HARMONY_OPEN_REGISTRATION=1) — fine for a dev stack, never for a deployment"
+else
+  ok "registration closed to new accounts"
+fi
+
 # Migrations: a container can be healthy against a database a version behind.
 head_rev=$(ls infra/migrations/versions/*.py 2>/dev/null | sed 's#.*/##' | cut -d_ -f1 | sort | tail -1)
 db_rev=$(docker compose exec -T postgres psql -U harmony -d harmony -tAc \

@@ -1,3 +1,5 @@
+import os
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
@@ -76,6 +78,21 @@ async def register(body: Credentials, request: Request):
                     .limit(1)
                 )
             ).first()
+            # Single-operator: registration is a first-run door, not a signup
+            # form. It stays open while nobody has claimed the deployment — so
+            # a fresh stack can still onboard itself from the browser, which is
+            # the fix bug #20 exists for — and closes the moment an account
+            # exists. A system that can place trades should not present an
+            # unauthenticated way to create accounts.
+            #
+            # HARMONY_OPEN_REGISTRATION=1 reopens it. That is for a dev stack
+            # that wants several real accounts; a deployment leaves it unset.
+            if claimed and os.environ.get("HARMONY_OPEN_REGISTRATION") != "1":
+                raise HTTPException(
+                    403,
+                    "registration is closed — this deployment already has an "
+                    "operator. Set HARMONY_OPEN_REGISTRATION=1 to reopen it.",
+                )
             role = "member" if claimed else "admin"
             user = User(email=body.email, password_hash=hash_password(body.password))
             session.add(user)
