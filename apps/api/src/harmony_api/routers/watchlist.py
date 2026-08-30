@@ -30,9 +30,28 @@ async def _default_watchlist(session, auth) -> Watchlist:
     ).scalar_one_or_none()
     if existing:
         return existing
+
+    # Lost-race guard. Migration 0027's unique constraint is what makes
+    # one-per-user true; this turns losing the race into "use the row the
+    # winner made" rather than a 500.
+    #
+    # begin_nested, not a plain flush: a SAVEPOINT rolls back only the failed
+    # insert. A bare rollback would abort the transaction that tenant_session
+    # owns, taking the app.tenant_id GUC with it and breaking the rest of the
+    # request.
+    from sqlalchemy.exc import IntegrityError
+
     wl = Watchlist(tenant_id=auth.tenant_id, user_id=auth.user_id)
-    session.add(wl)
-    await session.flush()
+    try:
+        async with session.begin_nested():
+            session.add(wl)
+            await session.flush()
+    except IntegrityError:
+        wl = (
+            await session.execute(
+                select(Watchlist).where(Watchlist.user_id == auth.user_id).limit(1)
+            )
+        ).scalar_one()
     return wl
 
 

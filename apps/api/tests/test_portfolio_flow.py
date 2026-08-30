@@ -109,3 +109,43 @@ def test_snapshot_and_dashboard(token):
 def test_dashboard_requires_auth():
     status, _ = _req("GET", "/v1/dashboard")
     assert status == 401
+
+
+def test_concurrent_first_writes_cannot_split_a_user_across_portfolios():
+    """Regression, bug #33 / migration 0027.
+
+    `_default_portfolio` was a get-or-create with nothing unique behind it, so
+    two requests arriving before the first committed both saw no portfolio and
+    both made one. The duplicate holding then landed in a *different* portfolio,
+    `uq_holdings_portfolio_ticker (portfolio_id, ticker)` never fired, and the
+    user's positions silently split across two rows while `GET /v1/portfolios`
+    reported one of them as 100% of the book.
+
+    It surfaced as an intermittent `assert 201 == 409` in the test above, and
+    the pairs in the database were 3.3ms and 3.8ms apart — which is why it only
+    ever appeared under full-suite load.
+    """
+    import uuid as _uuid
+    from concurrent.futures import ThreadPoolExecutor
+
+    email = f"pfrace-{_uuid.uuid4().hex[:8]}@harmonycapital.dev"
+    code, body = _req("POST", "/v1/auth/register",
+                      None, {"email": email, "password": "pw12345678"})
+    if code != 201:
+        pytest.skip(f"needs an account; register returned {code} "
+                    "(HARMONY_OPEN_REGISTRATION unset?)")
+    token = body["access_token"]
+
+    # Simultaneous FIRST writes: both must go down the create branch.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        codes = sorted(
+            c for c, _ in pool.map(
+                lambda t: _req("POST", "/v1/portfolios/holdings", token,
+                               {"ticker": t, "quantity": 1, "cost_basis": 1}),
+                ["nvda", "NVDA"],
+            )
+        )
+    assert codes == [201, 409], (
+        f"one write must win and the other must be rejected as a duplicate, got {codes} "
+        "— the user's holdings have been split across two portfolios"
+    )
