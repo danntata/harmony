@@ -10,6 +10,7 @@ from arq.connections import RedisSettings
 from sqlalchemy import select, text
 
 from harmony_core.db import channel_for, make_engine, make_session_factory
+from harmony_core.failures import classify
 from harmony_core.models import Analysis, AnalysisEvent, Report, utcnow
 from harmony_engine.runner import get_runner
 
@@ -329,6 +330,11 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             )
     except Exception as exc:  # noqa: BLE001 — the failure must reach the stream
         log.exception("analysis %s failed", analysis_id)
+        # Classified, so the card can say "top up credit" rather than "engine
+        # error", and so `message` never carries raw exception text to the
+        # browser. `error` on the row keeps the real text for investigation —
+        # that column is operator-facing, the event is user-facing.
+        failure = classify(exc)
         seq += 1
         await _emit(
             ctx,
@@ -336,7 +342,11 @@ async def run_analysis(ctx, analysis_id: str, tenant_id: str) -> None:
             aid,
             seq,
             "analysis.failed",
-            {"error_code": "engine_error", "message": str(exc), "retryable": False},
+            {
+                "error_code": failure.code,
+                "message": failure.message,
+                "retryable": failure.retryable,
+            },
         )
         await _set_status(
             ctx, tid, aid, status="failed", error=str(exc), completed_at=utcnow()
